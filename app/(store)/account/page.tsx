@@ -1,0 +1,135 @@
+import { redirect } from "next/navigation"
+import Link from "next/link"
+import { auth0 } from "@/lib/auth0"
+import { createClient } from "@/lib/supabase/server"
+import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
+import type { Order, OrderItem } from "@/lib/types"
+
+interface OrderWithItems extends Order {
+  order_items: OrderItem[]
+}
+
+async function getOrders(auth0UserId: string): Promise<OrderWithItems[]> {
+  const supabase = await createClient()
+  
+  const { data: customer } = await supabase
+    .from("customers")
+    .select("id")
+    .eq("auth0_user_id", auth0UserId)
+    .single()
+  
+  if (!customer) return []
+  
+  const { data } = await supabase
+    .from("orders")
+    .select(`
+      *,
+      order_items (*)
+    `)
+    .eq("customer_id", customer.id)
+    .order("created_at", { ascending: false })
+  
+  return (data as OrderWithItems[]) || []
+}
+
+const statusColors: Record<string, string> = {
+  pending: "bg-yellow-100 text-yellow-800",
+  confirmed: "bg-blue-100 text-blue-800",
+  processing: "bg-purple-100 text-purple-800",
+  shipped: "bg-indigo-100 text-indigo-800",
+  delivered: "bg-green-100 text-green-800",
+  cancelled: "bg-red-100 text-red-800",
+}
+
+export default async function AccountPage() {
+  let session = null
+  try {
+    session = await auth0.getSession()
+  } catch {
+    // Auth0 not configured
+  }
+  
+  if (!session?.user) {
+    redirect("/api/auth/login")
+  }
+  
+  const orders = await getOrders(session.user.sub)
+
+  return (
+    <div className="container mx-auto px-4 py-8">
+      <div className="max-w-4xl mx-auto">
+        <div className="flex items-center justify-between mb-8">
+          <div>
+            <h1 className="text-3xl font-semibold">My Account</h1>
+            <p className="text-muted-foreground mt-1">
+              Welcome back, {session.user.name || session.user.email}
+            </p>
+          </div>
+          <Button asChild variant="outline">
+            <Link href="/api/auth/logout">Sign Out</Link>
+          </Button>
+        </div>
+
+        <div className="space-y-8">
+          <section>
+            <h2 className="text-xl font-semibold mb-4">Order History</h2>
+            
+            {orders.length === 0 ? (
+              <div className="bg-card border border-border rounded-lg p-8 text-center">
+                <p className="text-muted-foreground mb-4">You haven&apos;t placed any orders yet.</p>
+                <Button asChild>
+                  <Link href="/shop">Start Shopping</Link>
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {orders.map((order) => (
+                  <div
+                    key={order.id}
+                    className="bg-card border border-border rounded-lg p-6"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-4 mb-4">
+                      <div>
+                        <p className="font-semibold">{order.order_number}</p>
+                        <p className="text-sm text-muted-foreground">
+                          {new Date(order.created_at).toLocaleDateString("en-US", {
+                            year: "numeric",
+                            month: "long",
+                            day: "numeric",
+                          })}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <Badge className={statusColors[order.status] || ""}>
+                          {order.status.charAt(0).toUpperCase() + order.status.slice(1)}
+                        </Badge>
+                        <span className="font-semibold">${Number(order.total).toFixed(2)}</span>
+                      </div>
+                    </div>
+                    
+                    <div className="space-y-2">
+                      {order.order_items.map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex items-center justify-between text-sm"
+                        >
+                          <span className="text-muted-foreground">
+                            {item.product_name} x{item.quantity}
+                            {item.size && ` (${item.size})`}
+                            {item.color && ` - ${item.color}`}
+                          </span>
+                          <span>${Number(item.total_price).toFixed(2)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  )
+}

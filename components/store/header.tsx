@@ -1,0 +1,150 @@
+"use client"
+
+import Link from "next/link"
+import { ShoppingBag, User, Menu, Search, X } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Sheet, SheetContent, SheetTrigger, SheetTitle } from "@/components/ui/sheet"
+import { useCart } from "@/lib/cart-context"
+import { useState } from "react"
+import { useRouter } from "next/navigation"
+
+interface HeaderProps {
+  user?: {
+    name?: string | null
+    email?: string | null
+  } | null
+}
+
+const categories = [
+  { name: "New Arrivals", href: "/shop?category=new" },
+  { name: "Tops", href: "/shop?category=tops" },
+  { name: "Bottoms", href: "/shop?category=bottoms" },
+  { name: "Dresses", href: "/shop?category=dresses" },
+  { name: "Outerwear", href: "/shop?category=outerwear" },
+  { name: "Accessories", href: "/shop?category=accessories" },
+]
+
+export function Header({ user }: HeaderProps) {
+  const { itemCount } = useCart()
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState("")
+  const router = useRouter()
+
+  const handleSearch = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (searchQuery.trim()) {
+      router.push(`/shop?search=${encodeURIComponent(searchQuery)}`)
+      setSearchOpen(false)
+      setSearchQuery("")
+    }
+  }
+
+  return (
+    <header className="sticky top-0 z-50 w-full border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
+      <div className="container mx-auto px-4">
+        {/* Top bar */}
+        <div className="flex h-16 items-center justify-between gap-4">
+          {/* Mobile menu */}
+          <Sheet>
+            <SheetTrigger asChild className="lg:hidden">
+              <Button variant="ghost" size="icon">
+                <Menu className="h-5 w-5" />
+                <span className="sr-only">Toggle menu</span>
+              </Button>
+            </SheetTrigger>
+            <SheetContent side="left" className="w-80">
+              <SheetTitle className="sr-only">Navigation Menu</SheetTitle>
+              <nav className="flex flex-col gap-4 mt-8">
+                {categories.map((category) => (
+                  <Link
+                    key={category.name}
+                    href={category.href}
+                    className="text-lg font-medium text-foreground hover:text-accent transition-colors"
+                  >
+                    {category.name}
+                  </Link>
+                ))}
+              </nav>
+            </SheetContent>
+          </Sheet>
+
+          {/* Logo */}
+          <Link href="/" className="flex items-center gap-2">
+            <span className="text-xl font-semibold tracking-tight">MAISON</span>
+          </Link>
+
+          {/* Desktop navigation */}
+          <nav className="hidden lg:flex items-center gap-8">
+            {categories.map((category) => (
+              <Link
+                key={category.name}
+                href={category.href}
+                className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
+              >
+                {category.name}
+              </Link>
+            ))}
+          </nav>
+
+          {/* Actions */}
+          <div className="flex items-center gap-2">
+            {/* Search */}
+            {searchOpen ? (
+              <form onSubmit={handleSearch} className="flex items-center gap-2">
+                <Input
+                  type="search"
+                  placeholder="Search..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-40 sm:w-64"
+                  autoFocus
+                />
+                <Button type="button" variant="ghost" size="icon" onClick={() => setSearchOpen(false)}>
+                  <X className="h-5 w-5" />
+                </Button>
+              </form>
+            ) : (
+              <Button variant="ghost" size="icon" onClick={() => setSearchOpen(true)}>
+                <Search className="h-5 w-5" />
+                <span className="sr-only">Search</span>
+              </Button>
+            )}
+
+            {/* Account */}
+            {user ? (
+              <Link href="/account">
+                <Button variant="ghost" size="icon">
+                  <User className="h-5 w-5" />
+                  <span className="sr-only">Account</span>
+                </Button>
+              </Link>
+            ) : (
+              <Link href="/api/auth/login">
+                <Button variant="ghost" size="sm" className="hidden sm:flex">
+                  Sign In
+                </Button>
+                <Button variant="ghost" size="icon" className="sm:hidden">
+                  <User className="h-5 w-5" />
+                </Button>
+              </Link>
+            )}
+
+            {/* Cart */}
+            <Link href="/cart">
+              <Button variant="ghost" size="icon" className="relative">
+                <ShoppingBag className="h-5 w-5" />
+                {itemCount > 0 && (
+                  <span className="absolute -top-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-foreground text-xs font-medium">
+                    {itemCount}
+                  </span>
+                )}
+                <span className="sr-only">Cart ({itemCount} items)</span>
+              </Button>
+            </Link>
+          </div>
+        </div>
+      </div>
+    </header>
+  )
+}

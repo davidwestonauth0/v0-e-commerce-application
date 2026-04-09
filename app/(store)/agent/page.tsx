@@ -1,0 +1,322 @@
+"use client"
+
+import { useState } from "react"
+import { useChat } from "@ai-sdk/react"
+import { DefaultChatTransport, type UIMessage } from "ai"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Card, CardContent } from "@/components/ui/card"
+import { Badge } from "@/components/ui/badge"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import { Send, Bot, User, Loader2, Sparkles, Package, Search, ShoppingCart } from "lucide-react"
+import { cn } from "@/lib/utils"
+
+function getUIMessageText(msg: UIMessage): string {
+  if (!msg.parts || !Array.isArray(msg.parts)) return ""
+  return msg.parts
+    .filter((p): p is { type: "text"; text: string } => p.type === "text")
+    .map((p) => p.text)
+    .join("")
+}
+
+function ToolCallDisplay({ part }: { part: { type: "tool-invocation"; toolInvocation: { toolName: string; args: unknown; state: string; output?: unknown } } }) {
+  const { toolName, args, state, output } = part.toolInvocation
+  
+  const toolIcons: Record<string, React.ReactNode> = {
+    searchProducts: <Search className="h-3 w-3" />,
+    checkProductStock: <Package className="h-3 w-3" />,
+    placeOrder: <ShoppingCart className="h-3 w-3" />,
+    checkOrderStatus: <Package className="h-3 w-3" />,
+    getOrderHistory: <Package className="h-3 w-3" />,
+  }
+  
+  const toolLabels: Record<string, string> = {
+    searchProducts: "Searching products",
+    checkProductStock: "Checking stock",
+    placeOrder: "Placing order",
+    checkOrderStatus: "Checking order",
+    getOrderHistory: "Getting order history",
+  }
+
+  return (
+    <div className="my-2 p-3 bg-muted/50 rounded-lg border border-border/50">
+      <div className="flex items-center gap-2 mb-2">
+        <Badge variant="secondary" className="gap-1">
+          {toolIcons[toolName] || <Sparkles className="h-3 w-3" />}
+          {toolLabels[toolName] || toolName}
+        </Badge>
+        {state === "input-streaming" || state === "input-available" ? (
+          <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
+        ) : null}
+      </div>
+      
+      {/* Show args summary */}
+      {args && typeof args === "object" && (
+        <div className="text-xs text-muted-foreground mb-2">
+          {Object.entries(args as Record<string, unknown>)
+            .filter(([, v]) => v !== undefined && v !== null)
+            .map(([k, v]) => (
+              <span key={k} className="mr-3">
+                <span className="font-medium">{k}:</span> {String(v).slice(0, 50)}
+              </span>
+            ))}
+        </div>
+      )}
+      
+      {/* Show output when available */}
+      {state === "output-available" && output && (
+        <div className="mt-2 text-sm">
+          <ToolOutputDisplay output={output} toolName={toolName} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ToolOutputDisplay({ output, toolName }: { output: unknown; toolName: string }) {
+  if (!output || typeof output !== "object") return null
+  
+  const data = output as Record<string, unknown>
+  
+  // Product search results
+  if (toolName === "searchProducts" && Array.isArray(data.products)) {
+    return (
+      <div className="space-y-2">
+        <p className="text-muted-foreground">Found {data.count} products:</p>
+        {(data.products as Array<{ name: string; price: string; stock: string }>).slice(0, 3).map((p, i) => (
+          <div key={i} className="flex items-center justify-between p-2 bg-background rounded border">
+            <span className="font-medium">{p.name}</span>
+            <div className="flex items-center gap-2">
+              <span className="text-accent font-semibold">{p.price}</span>
+              <Badge variant="outline" className="text-xs">{p.stock}</Badge>
+            </div>
+          </div>
+        ))}
+      </div>
+    )
+  }
+  
+  // Stock check result
+  if (toolName === "checkProductStock" && data.name) {
+    return (
+      <div className="flex items-center justify-between p-2 bg-background rounded border">
+        <span className="font-medium">{data.name as string}</span>
+        <div className="flex items-center gap-2">
+          <span className="text-accent font-semibold">{data.price as string}</span>
+          <Badge variant={data.in_stock ? "default" : "destructive"}>
+            {data.in_stock ? `${data.quantity_available} available` : "Out of stock"}
+          </Badge>
+        </div>
+      </div>
+    )
+  }
+  
+  // Order placed
+  if (toolName === "placeOrder" && data.order_number) {
+    return (
+      <div className="p-3 bg-green-50 dark:bg-green-950/30 rounded border border-green-200 dark:border-green-900">
+        <div className="flex items-center gap-2 text-green-700 dark:text-green-400 font-medium">
+          <ShoppingCart className="h-4 w-4" />
+          Order {data.order_number as string} placed!
+        </div>
+        <p className="text-sm mt-1">Total: {data.total as string}</p>
+      </div>
+    )
+  }
+  
+  // Default: show JSON preview
+  return (
+    <pre className="text-xs bg-background p-2 rounded border overflow-x-auto max-h-32">
+      {JSON.stringify(output, null, 2)}
+    </pre>
+  )
+}
+
+export default function AgentPage() {
+  const [input, setInput] = useState("")
+  const { messages, sendMessage, status } = useChat({
+    transport: new DefaultChatTransport({ api: "/api/agent" }),
+  })
+
+  const isLoading = status === "streaming" || status === "submitted"
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!input.trim() || isLoading) return
+    sendMessage({ text: input })
+    setInput("")
+  }
+
+  const suggestedQueries = [
+    "Show me some dresses under $200",
+    "What tops do you have in stock?",
+    "Check if the Cashmere Sweater is available",
+    "I want to buy the Oxford Shirt in size M",
+  ]
+
+  return (
+    <div className="container mx-auto px-4 py-8 max-w-4xl">
+      {/* Header */}
+      <div className="text-center mb-8">
+        <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-accent/10 mb-4">
+          <Bot className="h-8 w-8 text-accent" />
+        </div>
+        <h1 className="text-3xl font-semibold mb-2">AI Shopping Assistant</h1>
+        <p className="text-muted-foreground max-w-lg mx-auto">
+          I can help you browse our fashion collection, check stock availability, 
+          and even place orders. Just tell me what you&apos;re looking for!
+        </p>
+      </div>
+
+      {/* Chat Container */}
+      <Card className="border-2">
+        <CardContent className="p-0">
+          <ScrollArea className="h-[500px] p-4">
+            {messages.length === 0 ? (
+              <div className="flex flex-col items-center justify-center h-full text-center px-4">
+                <Sparkles className="h-12 w-12 text-muted-foreground/50 mb-4" />
+                <p className="text-muted-foreground mb-6">
+                  Start a conversation to explore our collection
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-lg">
+                  {suggestedQueries.map((query, i) => (
+                    <Button
+                      key={i}
+                      variant="outline"
+                      className="text-sm h-auto py-3 px-4 justify-start text-left"
+                      onClick={() => {
+                        sendMessage({ text: query })
+                      }}
+                    >
+                      {query}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {messages.map((message) => (
+                  <div
+                    key={message.id}
+                    className={cn(
+                      "flex gap-3",
+                      message.role === "user" ? "justify-end" : "justify-start"
+                    )}
+                  >
+                    {message.role === "assistant" && (
+                      <div className="flex-shrink-0 w-8 h-8 rounded-full bg-accent/10 flex items-center justify-center">
+                        <Bot className="h-4 w-4 text-accent" />
+                      </div>
+                    )}
+                    
+                    <div
+                      className={cn(
+                        "max-w-[80%] rounded-2xl px-4 py-3",
+                        message.role === "user"
+                          ? "bg-primary text-primary-foreground"
+                          : "bg-muted"
+                      )}
+                    >
+                      {message.parts.map((part, index) => {
+                        if (part.type === "text") {
+                          return (
+                            <div key={index} className="whitespace-pre-wrap text-sm leading-relaxed">
+                              {part.text}
+                            </div>
+                          )
+                        }
+                        if (part.type === "tool-invocation") {
+                          return (
+                            <ToolCallDisplay
+                              key={index}
+                              part={part as { type: "tool-invocation"; toolInvocation: { toolName: string; args: unknown; state: string; output?: unknown } }}
+                            />
+                          )
+                        }
+                        return null
+                      })}
+                    </div>
+                    
+                    {message.role === "user" && (
+                      <div className="flex-shrink-0 w-8 h-8 rounded-full bg-primary flex items-center justify-center">
+                        <User className="h-4 w-4 text-primary-foreground" />
+                      </div>
+                    )}
+                  </div>
+                ))}
+                
+                {isLoading && messages[messages.length - 1]?.role === "user" && (
+                  <div className="flex gap-3">
+                    <div className="flex-shrink-0 w-8 h-8 rounded-full bg-accent/10 flex items-center justify-center">
+                      <Bot className="h-4 w-4 text-accent" />
+                    </div>
+                    <div className="bg-muted rounded-2xl px-4 py-3">
+                      <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Thinking...
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </ScrollArea>
+
+          {/* Input */}
+          <div className="border-t p-4">
+            <form onSubmit={handleSubmit} className="flex gap-2">
+              <Input
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder="Ask about products, check stock, or place an order..."
+                disabled={isLoading}
+                className="flex-1"
+              />
+              <Button type="submit" disabled={isLoading || !input.trim()}>
+                {isLoading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Send className="h-4 w-4" />
+                )}
+              </Button>
+            </form>
+            <p className="text-xs text-muted-foreground mt-2 text-center">
+              This demo agent uses MCP-style tools to interact with the store
+            </p>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Info Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-8">
+        <Card>
+          <CardContent className="p-4">
+            <Search className="h-6 w-6 text-accent mb-2" />
+            <h3 className="font-medium mb-1">Browse Products</h3>
+            <p className="text-sm text-muted-foreground">
+              Search by category, price range, or keywords to find what you need
+            </p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-4">
+            <Package className="h-6 w-6 text-accent mb-2" />
+            <h3 className="font-medium mb-1">Check Availability</h3>
+            <p className="text-sm text-muted-foreground">
+              Verify stock levels and available sizes before purchasing
+            </p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-4">
+            <ShoppingCart className="h-6 w-6 text-accent mb-2" />
+            <h3 className="font-medium mb-1">Place Orders</h3>
+            <p className="text-sm text-muted-foreground">
+              Complete purchases directly through the conversation
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  )
+}

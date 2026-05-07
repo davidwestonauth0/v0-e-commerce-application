@@ -1,14 +1,25 @@
-import { jwtVerify, createRemoteJWKSet } from "jose"
+import { jwtVerify, createRemoteJWKSet, type JWTPayload } from "jose"
 
 const AUTH0_DOMAIN = process.env.AUTH0_ISSUER_BASE_URL || ""
 const AUTH0_AUDIENCE = process.env.AUTH0_AUDIENCE || ""
 
-// Create JWKS for token verification
-const JWKS = createRemoteJWKSet(
-  new URL(`${AUTH0_DOMAIN}/.well-known/jwks.json`)
-)
+// Lazy JWKS initialization to avoid build-time errors
+let jwks: ReturnType<typeof createRemoteJWKSet> | null = null
 
-export interface TokenPayload {
+function getJWKS() {
+  if (jwks) return jwks
+  
+  if (!AUTH0_DOMAIN) {
+    throw new Error("AUTH0_ISSUER_BASE_URL environment variable is not configured")
+  }
+  
+  jwks = createRemoteJWKSet(
+    new URL(`${AUTH0_DOMAIN}/.well-known/jwks.json`)
+  )
+  return jwks
+}
+
+export interface TokenPayload extends JWTPayload {
   sub: string
   aud: string | string[]
   iss: string
@@ -20,8 +31,14 @@ export interface TokenPayload {
   gty?: string
 }
 
+export const isAuth0JWTConfigured = Boolean(AUTH0_DOMAIN && AUTH0_AUDIENCE)
+
 export async function verifyAuth0Token(token: string): Promise<TokenPayload> {
-  const { payload } = await jwtVerify(token, JWKS, {
+  if (!isAuth0JWTConfigured) {
+    throw new Error("Auth0 JWT verification is not configured")
+  }
+  
+  const { payload } = await jwtVerify(token, getJWKS(), {
     issuer: `${AUTH0_DOMAIN}/`,
     audience: AUTH0_AUDIENCE,
   })

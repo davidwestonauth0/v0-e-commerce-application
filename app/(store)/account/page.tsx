@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation"
 import Link from "next/link"
-import { auth0 } from "@/lib/auth0"
+import { auth0, isAuth0Configured } from "@/lib/auth0"
 import { createClient } from "@/lib/supabase/server"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -43,11 +43,27 @@ const statusColors: Record<string, string> = {
 }
 
 export default async function AccountPage() {
+  if (!isAuth0Configured || !auth0) {
+    return (
+      <div className="container mx-auto px-4 py-8">
+        <div className="max-w-4xl mx-auto text-center">
+          <h1 className="text-3xl font-semibold mb-4">Account</h1>
+          <p className="text-muted-foreground mb-4">
+            Authentication is not configured. Please set up Auth0 environment variables.
+          </p>
+          <Button asChild>
+            <Link href="/shop">Continue Shopping</Link>
+          </Button>
+        </div>
+      </div>
+    )
+  }
+
   let session = null
   try {
     session = await auth0.getSession()
   } catch {
-    // Auth0 not configured
+    // Auth0 error
   }
   
   if (!session?.user) {

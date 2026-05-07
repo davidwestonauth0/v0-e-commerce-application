@@ -1,4 +1,4 @@
-import { auth0 } from "@/lib/auth0"
+import { getUser } from "@/lib/auth0"
 import { Header } from "@/components/store/header"
 import { Footer } from "@/components/store/footer"
 import { CartProvider } from "@/lib/cart-context"
@@ -8,13 +8,7 @@ export default async function StoreLayout({
 }: {
   children: React.ReactNode
 }) {
-  let user = null
-  try {
-    const session = await auth0.getSession()
-    user = session?.user || null
-  } catch {
-    // Auth0 not configured, continue without user
-  }
+  const user = await getUser()
 
   return (
     <CartProvider>

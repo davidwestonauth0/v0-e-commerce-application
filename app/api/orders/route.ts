@@ -10,6 +10,10 @@ function generateOrderNumber(): string {
 }
 
 export async function GET() {
+  if (!auth0) {
+    return NextResponse.json({ error: "Auth0 not configured" }, { status: 503 })
+  }
+  
   const session = await auth0.getSession()
   
   if (!session?.user) {
@@ -68,7 +72,7 @@ export async function POST(request: Request) {
   }
   
   const supabase = await createClient()
-  const session = await auth0.getSession()
+  const session = auth0 ? await auth0.getSession() : null
   
   let customerId: string | null = null
   

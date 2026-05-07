@@ -1,0 +1,25 @@
+import type { NextRequest } from "next/server"
+import { auth0 } from "@/lib/auth0"
+
+export async function proxy(request: NextRequest) {
+  // If Auth0 is not configured, just continue without authentication
+  if (!auth0) {
+    return
+  }
+  
+  return await auth0.middleware(request)
+}
+
+export const config = {
+  matcher: [
+    /*
+     * Match all request paths except for:
+     * - _next/static (static files)
+     * - _next/image (image optimization files)
+     * - favicon.ico, sitemap.xml, robots.txt (metadata files)
+     * - api/mcp (MCP server has its own auth)
+     * - api/products, api/orders (public API)
+     */
+    "/((?!_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt|api/mcp|api/products|api/orders|api/agent).*)"
+  ]
+}

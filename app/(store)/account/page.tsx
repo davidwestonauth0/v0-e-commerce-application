@@ -67,7 +67,7 @@ export default async function AccountPage() {
   }
   
   if (!session?.user) {
-    redirect("/api/auth/login")
+    redirect("/auth/login")
   }
   
   const orders = await getOrders(session.user.sub)
@@ -83,7 +83,7 @@ export default async function AccountPage() {
             </p>
           </div>
           <Button asChild variant="outline">
-            <Link href="/api/auth/logout">Sign Out</Link>
+            <Link href="/auth/logout">Sign Out</Link>
           </Button>
         </div>
 

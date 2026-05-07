@@ -120,7 +120,7 @@ export function Header({ user }: HeaderProps) {
                 </Button>
               </Link>
             ) : (
-              <Link href="/api/auth/login">
+              <Link href="/auth/login">
                 <Button variant="ghost" size="sm" className="hidden sm:flex">
                   Sign In
                 </Button>

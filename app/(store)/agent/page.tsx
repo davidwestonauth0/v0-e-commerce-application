@@ -11,23 +11,27 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Send, Bot, User, Loader2, Sparkles, Package, Search, ShoppingCart } from "lucide-react"
 import { cn } from "@/lib/utils"
 
-function getUIMessageText(msg: UIMessage): string {
-  if (!msg.parts || !Array.isArray(msg.parts)) return ""
-  return msg.parts
-    .filter((p): p is { type: "text"; text: string } => p.type === "text")
-    .map((p) => p.text)
-    .join("")
+interface ToolInvocationPart {
+  type: "tool-invocation"
+  toolName: string
+  toolCallId: string
+  state: string
+  args?: unknown
+  output?: unknown
 }
 
-function ToolCallDisplay({ part }: { part: { type: "tool-invocation"; toolInvocation: { toolName: string; args: unknown; state: string; output?: unknown } } }) {
-  const { toolName, args, state, output } = part.toolInvocation
+function ToolCallDisplay({ part }: { part: ToolInvocationPart }) {
+  const { toolName, state, args, output } = part
   
-  const toolIcons: Record<string, React.ReactNode> = {
-    searchProducts: <Search className="h-3 w-3" />,
-    checkProductStock: <Package className="h-3 w-3" />,
-    placeOrder: <ShoppingCart className="h-3 w-3" />,
-    checkOrderStatus: <Package className="h-3 w-3" />,
-    getOrderHistory: <Package className="h-3 w-3" />,
+  const getToolIcon = (name: string) => {
+    switch (name) {
+      case "searchProducts": return <Search className="h-3 w-3" />
+      case "checkProductStock": return <Package className="h-3 w-3" />
+      case "placeOrder": return <ShoppingCart className="h-3 w-3" />
+      case "checkOrderStatus": return <Package className="h-3 w-3" />
+      case "getOrderHistory": return <Package className="h-3 w-3" />
+      default: return <Sparkles className="h-3 w-3" />
+    }
   }
   
   const toolLabels: Record<string, string> = {
@@ -42,8 +46,8 @@ function ToolCallDisplay({ part }: { part: { type: "tool-invocation"; toolInvoca
     <div className="my-2 p-3 bg-muted/50 rounded-lg border border-border/50">
       <div className="flex items-center gap-2 mb-2">
         <Badge variant="secondary" className="gap-1">
-          {toolIcons[toolName] || <Sparkles className="h-3 w-3" />}
-          {toolLabels[toolName] || toolName}
+          {getToolIcon(toolName)}
+          <span>{toolLabels[toolName] || toolName}</span>
         </Badge>
         {state === "input-streaming" || state === "input-available" ? (
           <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
@@ -82,7 +86,7 @@ function ToolOutputDisplay({ output, toolName }: { output: unknown; toolName: st
   if (toolName === "searchProducts" && Array.isArray(data.products)) {
     return (
       <div className="space-y-2">
-        <p className="text-muted-foreground">Found {data.count} products:</p>
+        <p className="text-muted-foreground">Found {String(data.count)} products:</p>
         {(data.products as Array<{ name: string; price: string; stock: string }>).slice(0, 3).map((p, i) => (
           <div key={i} className="flex items-center justify-between p-2 bg-background rounded border">
             <span className="font-medium">{p.name}</span>
@@ -100,11 +104,11 @@ function ToolOutputDisplay({ output, toolName }: { output: unknown; toolName: st
   if (toolName === "checkProductStock" && data.name) {
     return (
       <div className="flex items-center justify-between p-2 bg-background rounded border">
-        <span className="font-medium">{data.name as string}</span>
+        <span className="font-medium">{String(data.name)}</span>
         <div className="flex items-center gap-2">
-          <span className="text-accent font-semibold">{data.price as string}</span>
+          <span className="text-accent font-semibold">{String(data.price)}</span>
           <Badge variant={data.in_stock ? "default" : "destructive"}>
-            {data.in_stock ? `${data.quantity_available} available` : "Out of stock"}
+            {data.in_stock ? `${String(data.quantity_available)} available` : "Out of stock"}
           </Badge>
         </div>
       </div>
@@ -117,9 +121,9 @@ function ToolOutputDisplay({ output, toolName }: { output: unknown; toolName: st
       <div className="p-3 bg-green-50 dark:bg-green-950/30 rounded border border-green-200 dark:border-green-900">
         <div className="flex items-center gap-2 text-green-700 dark:text-green-400 font-medium">
           <ShoppingCart className="h-4 w-4" />
-          Order {data.order_number as string} placed!
+          Order {String(data.order_number)} placed!
         </div>
-        <p className="text-sm mt-1">Total: {data.total as string}</p>
+        <p className="text-sm mt-1">Total: {String(data.total)}</p>
       </div>
     )
   }
@@ -129,6 +133,15 @@ function ToolOutputDisplay({ output, toolName }: { output: unknown; toolName: st
     <pre className="text-xs bg-background p-2 rounded border overflow-x-auto max-h-32">
       {JSON.stringify(output, null, 2)}
     </pre>
+  )
+}
+
+function isToolInvocationPart(part: unknown): part is ToolInvocationPart {
+  return (
+    typeof part === "object" &&
+    part !== null &&
+    "type" in part &&
+    (part as { type: string }).type === "tool-invocation"
   )
 }
 
@@ -225,11 +238,11 @@ export default function AgentPage() {
                             </div>
                           )
                         }
-                        if (part.type === "tool-invocation") {
+                        if (isToolInvocationPart(part)) {
                           return (
                             <ToolCallDisplay
                               key={index}
-                              part={part as { type: "tool-invocation"; toolInvocation: { toolName: string; args: unknown; state: string; output?: unknown } }}
+                              part={part}
                             />
                           )
                         }

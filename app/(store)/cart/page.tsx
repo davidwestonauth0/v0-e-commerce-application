@@ -6,7 +6,7 @@ import { Trash2, Minus, Plus, ArrowRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useCart } from "@/lib/cart-context"
 import { Separator } from "@/components/ui/separator"
-import { Empty } from "@/components/ui/empty"
+import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyContent } from "@/components/ui/empty"
 
 export default function CartPage() {
   const { items, removeItem, updateQuantity, subtotal } = useCart()
@@ -18,13 +18,18 @@ export default function CartPage() {
   if (items.length === 0) {
     return (
       <div className="container mx-auto px-4 py-16">
-        <Empty
-          title="Your cart is empty"
-          description="Looks like you haven't added anything yet. Start shopping to fill your cart."
-        >
-          <Button asChild className="mt-4">
-            <Link href="/shop">Continue Shopping</Link>
-          </Button>
+        <Empty>
+          <EmptyHeader>
+            <EmptyTitle>Your cart is empty</EmptyTitle>
+            <EmptyDescription>
+              Looks like you haven&apos;t added anything yet. Start shopping to fill your cart.
+            </EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button asChild>
+              <Link href="/shop">Continue Shopping</Link>
+            </Button>
+          </EmptyContent>
         </Empty>
       </div>
     )

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
+import { z } from "zod"
 import {
   verifyAuth0Token,
   hasScope,
@@ -8,7 +9,6 @@ import {
   type TokenPayload,
 } from "@/lib/auth0-jwt"
 import {
-  toolDefinitions,
   queryProducts,
   checkStock,
   createOrder,
@@ -31,11 +31,18 @@ function createMcpServer(tokenPayload: TokenPayload | null) {
     version: "1.0.0",
   })
 
-  // Register tools
+  // Register tools with raw Zod shapes (not ZodObject)
   server.tool(
     "query_products",
     "Search and query products in the fashion store catalog",
-    toolDefinitions.find((t) => t.name === "query_products")!.inputSchema,
+    {
+      category: z.string().optional().describe("Product category to filter by (tops, bottoms, dresses, outerwear, accessories)"),
+      search: z.string().optional().describe("Search term to find products by name, description, or tags"),
+      min_price: z.number().optional().describe("Minimum price filter"),
+      max_price: z.number().optional().describe("Maximum price filter"),
+      in_stock_only: z.boolean().optional().describe("Only return products that are in stock"),
+      limit: z.number().optional().describe("Maximum number of products to return (default: 10)"),
+    },
     async (args) => {
       const requiredScopes = toolScopes["query_products"]
       if (tokenPayload && requiredScopes.length > 0) {
@@ -49,7 +56,7 @@ function createMcpServer(tokenPayload: TokenPayload | null) {
       }
 
       try {
-        const products = await queryProducts(args as Parameters<typeof queryProducts>[0])
+        const products = await queryProducts(args)
         return {
           content: [
             {
@@ -85,10 +92,13 @@ function createMcpServer(tokenPayload: TokenPayload | null) {
   server.tool(
     "check_stock",
     "Check the stock availability of a specific product",
-    toolDefinitions.find((t) => t.name === "check_stock")!.inputSchema,
+    {
+      product_id: z.string().optional().describe("The UUID of the product to check"),
+      sku: z.string().optional().describe("The SKU of the product to check (alternative to product_id)"),
+    },
     async (args) => {
       try {
-        const result = await checkStock(args as Parameters<typeof checkStock>[0])
+        const result = await checkStock(args)
         return {
           content: [
             {
@@ -121,7 +131,25 @@ function createMcpServer(tokenPayload: TokenPayload | null) {
   server.tool(
     "create_order",
     "Create a new order for a customer",
-    toolDefinitions.find((t) => t.name === "create_order")!.inputSchema,
+    {
+      customer_email: z.string().describe("Email address of the customer"),
+      items: z.array(z.object({
+        product_id: z.string().describe("Product UUID"),
+        quantity: z.number().describe("Quantity to order"),
+        size: z.string().optional().describe("Size selection (if applicable)"),
+        color: z.string().optional().describe("Color selection (if applicable)"),
+      })).describe("Array of items to order"),
+      shipping_address: z.object({
+        first_name: z.string(),
+        last_name: z.string(),
+        address_line1: z.string(),
+        address_line2: z.string().optional(),
+        city: z.string(),
+        state: z.string(),
+        postal_code: z.string(),
+        country: z.string().optional(),
+      }).describe("Shipping address for the order"),
+    },
     async (args) => {
       const requiredScopes = toolScopes["create_order"]
       if (!tokenPayload) {
@@ -140,7 +168,7 @@ function createMcpServer(tokenPayload: TokenPayload | null) {
       }
 
       try {
-        const order = await createOrder(args as Parameters<typeof createOrder>[0])
+        const order = await createOrder(args)
         return {
           content: [
             {
@@ -171,10 +199,12 @@ function createMcpServer(tokenPayload: TokenPayload | null) {
   server.tool(
     "get_order_status",
     "Get the status of an existing order",
-    toolDefinitions.find((t) => t.name === "get_order_status")!.inputSchema,
+    {
+      order_number: z.string().describe("The order number (e.g., ORD-ABC123-XYZ)"),
+    },
     async (args) => {
       try {
-        const { order, items } = await getOrderStatus(args as Parameters<typeof getOrderStatus>[0])
+        const { order, items } = await getOrderStatus(args)
         return {
           content: [
             {
@@ -216,7 +246,10 @@ function createMcpServer(tokenPayload: TokenPayload | null) {
   server.tool(
     "get_customer_orders",
     "Get all orders for a customer",
-    toolDefinitions.find((t) => t.name === "get_customer_orders")!.inputSchema,
+    {
+      customer_email: z.string().describe("Email address of the customer"),
+      limit: z.number().optional().describe("Maximum number of orders to return (default: 10)"),
+    },
     async (args) => {
       const requiredScopes = toolScopes["get_customer_orders"]
       if (!tokenPayload) {
@@ -235,7 +268,7 @@ function createMcpServer(tokenPayload: TokenPayload | null) {
       }
 
       try {
-        const orders = await getCustomerOrders(args as Parameters<typeof getCustomerOrders>[0])
+        const orders = await getCustomerOrders(args)
         return {
           content: [
             {
@@ -269,8 +302,8 @@ function createMcpServer(tokenPayload: TokenPayload | null) {
   return server
 }
 
-// Handle POST requests for MCP
-export async function POST(request: NextRequest) {
+// Handle all HTTP methods for MCP
+async function handleMcpRequest(request: NextRequest) {
   // Verify Auth0 token if present
   let tokenPayload: TokenPayload | null = null
   const authHeader = request.headers.get("authorization")
@@ -286,22 +319,22 @@ export async function POST(request: NextRequest) {
   }
 
   const server = createMcpServer(tokenPayload)
-  const transport = new StreamableHTTPServerTransport({
+  const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: () => crypto.randomUUID(),
   })
 
   await server.connect(transport)
 
-  const body = await request.text()
-  const response = await transport.handleRequest(request.method, request.headers, body)
+  // Use the Web Standard handleRequest which accepts a Request object
+  const response = await transport.handleRequest(request as unknown as Request)
 
-  return new NextResponse(response.body, {
-    status: response.status,
-    headers: response.headers,
-  })
+  return response
 }
 
-// Handle GET requests for SSE streams
+export async function POST(request: NextRequest) {
+  return handleMcpRequest(request)
+}
+
 export async function GET(request: NextRequest) {
   // Check for session ID in query params for reconnection
   const sessionId = request.nextUrl.searchParams.get("sessionId")
@@ -316,35 +349,9 @@ export async function GET(request: NextRequest) {
     )
   }
 
-  // Verify Auth0 token if present
-  let tokenPayload: TokenPayload | null = null
-  const authHeader = request.headers.get("authorization")
-  const token = extractBearerToken(authHeader)
-
-  if (token) {
-    try {
-      tokenPayload = await verifyAuth0Token(token)
-    } catch (error) {
-      console.error("Token verification failed:", error)
-    }
-  }
-
-  const server = createMcpServer(tokenPayload)
-  const transport = new StreamableHTTPServerTransport({
-    sessionIdGenerator: () => sessionId,
-  })
-
-  await server.connect(transport)
-
-  const response = await transport.handleRequest(request.method, request.headers, "")
-
-  return new NextResponse(response.body, {
-    status: response.status,
-    headers: response.headers,
-  })
+  return handleMcpRequest(request)
 }
 
-// Handle DELETE for session cleanup
 export async function DELETE(request: NextRequest) {
   const sessionId = request.nextUrl.searchParams.get("sessionId")
   

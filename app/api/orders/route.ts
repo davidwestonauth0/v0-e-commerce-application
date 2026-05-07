@@ -191,12 +191,14 @@ export async function POST(request: Request) {
   
   // Update product stock
   for (const item of items) {
-    await supabase.rpc("decrement_stock", {
-      product_id: item.product_id,
-      quantity: item.quantity,
-    }).catch(() => {
+    try {
+      await supabase.rpc("decrement_stock", {
+        product_id: item.product_id,
+        quantity: item.quantity,
+      })
+    } catch {
       // If RPC doesn't exist, just skip stock update
-    })
+    }
   }
   
   return NextResponse.json({ data: order })

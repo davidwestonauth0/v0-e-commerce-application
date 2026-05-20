@@ -31,7 +31,7 @@ export default function MCPDocsPage() {
       description: "Create a new order for a customer",
       scopes: ["orders:write"],
       parameters: [
-        { name: "customer_email", type: "string", description: "Customer email", required: true },
+        { name: "customer_email", type: "string", description: "Customer email (defaults to authenticated user)" },
         { name: "items", type: "array", description: "Array of items with product_id, quantity, size, color", required: true },
         { name: "shipping_address", type: "object", description: "Shipping address object", required: true },
       ],
@@ -49,7 +49,7 @@ export default function MCPDocsPage() {
       description: "Get all orders for a customer by email",
       scopes: ["orders:read"],
       parameters: [
-        { name: "customer_email", type: "string", description: "Customer email", required: true },
+        { name: "customer_email", type: "string", description: "Customer email (defaults to authenticated user)" },
         { name: "limit", type: "number", description: "Max results (default: 10)" },
       ],
     },
@@ -82,12 +82,27 @@ export default function MCPDocsPage() {
           <div>
             <h4 className="font-medium mb-1">Authentication</h4>
             <p className="text-sm text-muted-foreground">
-              OAuth 2.0 Bearer Token via Auth0. Use the client credentials flow to obtain an access token.
+              OAuth 2.0 Bearer Token via Auth0. External agents (Claude.ai, ChatGPT, MCP Inspector)
+              auto-discover via the well-known endpoints below, register themselves, and run a
+              user-authorized OAuth flow with PKCE.
             </p>
           </div>
           <div>
-            <h4 className="font-medium mb-1">Protected Resource Metadata</h4>
-            <code className="text-sm bg-muted px-2 py-1 rounded">GET /.well-known/oauth-protected-resource</code>
+            <h4 className="font-medium mb-1">Discovery</h4>
+            <ul className="text-sm space-y-1">
+              <li>
+                <code className="bg-muted px-2 py-1 rounded">
+                  GET /.well-known/oauth-protected-resource
+                </code>{" "}
+                <span className="text-muted-foreground">— RFC 9728 metadata</span>
+              </li>
+              <li>
+                <code className="bg-muted px-2 py-1 rounded">
+                  GET /.well-known/oauth-authorization-server
+                </code>{" "}
+                <span className="text-muted-foreground">— RFC 8414 metadata (Auth0 proxy)</span>
+              </li>
+            </ul>
           </div>
         </CardContent>
       </Card>
@@ -155,22 +170,63 @@ export default function MCPDocsPage() {
 
       <Card className="mt-8">
         <CardHeader>
-          <CardTitle>Example: Obtaining an Access Token</CardTitle>
-          <CardDescription>Using Auth0 client credentials flow</CardDescription>
+          <CardTitle>Connecting Claude.ai</CardTitle>
+          <CardDescription>Add MAISON as a custom MCP connector</CardDescription>
         </CardHeader>
-        <CardContent>
-          <pre className="bg-muted p-4 rounded-lg overflow-x-auto text-sm">
-{`curl --request POST \\
-  --url https://YOUR_AUTH0_DOMAIN/oauth/token \\
-  --header 'content-type: application/json' \\
-  --data '{
-    "client_id": "YOUR_MCP_CLIENT_ID",
-    "client_secret": "YOUR_MCP_CLIENT_SECRET",
-    "audience": "https://maison-store/api",
-    "grant_type": "client_credentials",
-    "scope": "products:read orders:read orders:write"
-  }'`}
-          </pre>
+        <CardContent className="space-y-3 text-sm">
+          <ol className="list-decimal pl-5 space-y-2 text-muted-foreground">
+            <li>In Claude.ai, open <strong>Settings → Connectors → Add custom connector</strong>.</li>
+            <li>
+              Set the URL to <code className="bg-muted px-1.5 py-0.5 rounded">https://YOUR_DOMAIN/api/mcp</code>.
+            </li>
+            <li>Claude follows the 401 challenge to the well-known endpoints, registers itself with Auth0, and redirects you through the OAuth login.</li>
+            <li>Approve the requested scopes. Claude returns and lists the available tools.</li>
+          </ol>
+          <p className="text-muted-foreground">
+            The same flow works with MCP Inspector, ChatGPT custom connectors, and any other
+            spec-compliant MCP client.
+          </p>
+        </CardContent>
+      </Card>
+
+      <Card className="mt-8">
+        <CardHeader>
+          <CardTitle>Auth0 Tenant Setup</CardTitle>
+          <CardDescription>One-time configuration for the tenant admin</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm text-muted-foreground">
+          <ol className="list-decimal pl-5 space-y-2">
+            <li>
+              <strong>Create an API.</strong> Identifier =
+              <code className="bg-muted px-1.5 py-0.5 rounded mx-1">https://YOUR_DOMAIN/api/mcp</code>
+              (this becomes <code>AUTH0_AUDIENCE</code>). Add scopes
+              <code className="bg-muted px-1.5 py-0.5 rounded mx-1">products:read</code>,
+              <code className="bg-muted px-1.5 py-0.5 rounded mx-1">orders:read</code>,
+              <code className="bg-muted px-1.5 py-0.5 rounded mx-1">orders:write</code>.
+              Token dialect: <strong>RFC 9068 access token profile</strong>.
+            </li>
+            <li>
+              Enable <strong>Resource Parameter Compatibility Profile</strong>
+              (Settings → Advanced).
+            </li>
+            <li>
+              Enable <strong>Client ID Metadata Documents (CIMD)</strong> under
+              Authentication → Applications. Tenant admins approve external clients (Claude.ai, etc.)
+              by reviewing their hosted metadata document.
+            </li>
+            <li>
+              Promote at least one connection (e.g. <code>Username-Password-Authentication</code>)
+              to <strong>domain-level</strong> so registered clients can use it.
+            </li>
+            <li>
+              Set runtime env vars:
+              <ul className="list-disc pl-5 mt-2 space-y-1">
+                <li><code>AUTH0_ISSUER_BASE_URL</code> — <code>https://your-tenant.us.auth0.com</code></li>
+                <li><code>AUTH0_AUDIENCE</code> — must match the API Identifier from step 1</li>
+                <li><code>MCP_SERVER_URL</code> — public URL of this deployment</li>
+              </ul>
+            </li>
+          </ol>
         </CardContent>
       </Card>
     </div>

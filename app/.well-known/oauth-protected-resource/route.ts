@@ -1,31 +1,26 @@
-import { NextResponse } from "next/server"
+import { ProtectedResourceMetadataBuilder } from "@auth0/auth0-api-js"
+
+import {
+  AUTH0_DOMAIN,
+  MCP_RESOURCE_URL,
+  MCP_SUPPORTED_SCOPES,
+  corsHeaders,
+} from "@/lib/mcp/config"
 
 // RFC 9728 - OAuth 2.0 Protected Resource Metadata
 export async function GET() {
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || process.env.VERCEL_URL 
-    ? `https://${process.env.VERCEL_URL}` 
-    : "http://localhost:3000"
-  
-  const metadata = {
-    resource: `${baseUrl}/api/mcp`,
-    authorization_servers: [
-      process.env.AUTH0_ISSUER_BASE_URL || "https://your-tenant.auth0.com"
-    ],
-    bearer_methods_supported: ["header"],
-    scopes_supported: [
-      "products:read",
-      "orders:read",
-      "orders:write"
-    ],
-    resource_documentation: `${baseUrl}/docs/mcp`,
-    resource_policy_uri: `${baseUrl}/privacy`,
-    resource_tos_uri: `${baseUrl}/terms`,
-  }
+  const metadata = new ProtectedResourceMetadataBuilder(MCP_RESOURCE_URL, [
+    `https://${AUTH0_DOMAIN}/`,
+  ])
+    .withJwksUri(`https://${AUTH0_DOMAIN}/.well-known/jwks.json`)
+    .withScopesSupported([...MCP_SUPPORTED_SCOPES])
+    .build()
 
-  return NextResponse.json(metadata, {
-    headers: {
-      "Content-Type": "application/json",
-      "Cache-Control": "public, max-age=3600",
-    },
+  return new Response(JSON.stringify(metadata.toJSON()), {
+    headers: { ...corsHeaders, "Cache-Control": "public, max-age=3600" },
   })
+}
+
+export async function OPTIONS() {
+  return new Response(null, { status: 200, headers: corsHeaders })
 }

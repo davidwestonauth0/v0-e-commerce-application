@@ -20,6 +20,6 @@ export const config = {
      * - api/mcp (MCP server has its own auth)
      * - api/products, api/orders (public API)
      */
-    "/((?!_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt|api/mcp|api/products|api/orders|api/agent).*)"
+    "/((?!_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt|api/mcp|api/products|api/orders|api/agent|\\.well-known).*)"
   ]
 }

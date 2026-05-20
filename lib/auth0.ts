@@ -11,7 +11,7 @@ function getDomain(): string {
 const domain = getDomain()
 const clientId = process.env.AUTH0_CLIENT_ID || ''
 const clientSecret = process.env.AUTH0_CLIENT_SECRET || ''
-const appBaseUrl = process.env.AUTH0_BASE_URL || 'http://localhost:3000'
+const appBaseUrl = process.env.APP_BASE_URL || 'http://localhost:3000'
 const secret = process.env.AUTH0_SECRET || 'a-long-secret-value-for-development-only'
 
 // Check if Auth0 is configured

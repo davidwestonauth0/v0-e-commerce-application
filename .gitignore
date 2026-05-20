@@ -1,4 +1,6 @@
 # v0 sandbox internal files
+package-lock.json
+pnpm-lock.yaml
 __v0_runtime_loader.js
 __v0_devtools.tsx
 __v0_jsx-dev-runtime.ts
@@ -15,3 +17,4 @@ node_modules
 .next/
 .DS_Store
 .vercel
+package-lock.json

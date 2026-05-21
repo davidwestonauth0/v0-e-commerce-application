@@ -89,8 +89,13 @@ export async function verifyOrdersAccess(request: Request): Promise<OrdersAccess
   const authHeader = request.headers.get("authorization") ?? ""
   const match = authHeader.match(/^DPoP\s+(.+)$/i)
   if (!match) {
+    const receivedScheme = authHeader.split(/\s+/)[0] || "(none)"
+    const hint =
+      receivedScheme.toLowerCase() === "bearer"
+        ? "session has a Bearer token — sign out and sign back in after enabling DPoP"
+        : "missing DPoP-bound access token"
     throw new OrdersAuthError(
-      "Authorization header must be 'DPoP <token>'",
+      `Authorization header must be 'DPoP <token>' (got: ${receivedScheme}; ${hint})`,
     )
   }
   const accessToken = match[1].trim()

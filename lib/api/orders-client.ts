@@ -35,15 +35,40 @@ async function getFetcher() {
 // Response when a protected resource responds with a WWW-Authenticate header.
 // The default message ("server responded with a challenge in the
 // WWW-Authenticate HTTP Header") is useless on its own — the *actual* reason
-// is in the parsed challenge map exposed as `.cause`. Surface that instead.
-function describeChallengeError(err: unknown): string | null {
+// lives in (a) the response JSON body (our 401 emits `{ error, error_description }`)
+// and (b) the parsed challenges in `err.cause`. Try the body first since it's
+// authored by us and richer; fall back to challenge parsing.
+async function describeChallengeError(err: unknown): Promise<string | null> {
   if (!err || typeof err !== "object") return null
   const e = err as {
     name?: string
     code?: string
     cause?: unknown
+    response?: Response
   }
-  if (e.name !== "WWWAuthenticateChallengeError") return null
+  // Detect via either the stable code constant or the class name. `code` is
+  // preferable because bundler minification can rename classes.
+  const isChallenge =
+    e.code === "OAUTH_WWW_AUTHENTICATE_CHALLENGE" ||
+    e.name === "WWWAuthenticateChallengeError"
+  if (!isChallenge) return null
+
+  // Prefer the JSON body. oauth4webapi guarantees bodyUsed=false on the
+  // attached response.
+  if (e.response && !e.response.bodyUsed) {
+    try {
+      const body = (await e.response.clone().json()) as {
+        error?: string
+        error_description?: string
+      }
+      if (body.error || body.error_description) {
+        return [body.error, body.error_description].filter(Boolean).join(" — ")
+      }
+    } catch {
+      // body wasn't JSON — fall through to challenge parsing
+    }
+  }
+
   const challenges = Array.isArray(e.cause) ? e.cause : null
   if (!challenges) return null
   for (const challenge of challenges as Array<{
@@ -73,7 +98,7 @@ export async function listOrdersForCurrentUser(): Promise<OrderWithItems[]> {
       headers: { Accept: "application/json" },
     })
   } catch (err) {
-    const detail = describeChallengeError(err)
+    const detail = await describeChallengeError(err)
     if (detail) throw new Error(`Failed to fetch orders: ${detail}`)
     throw err
   }
@@ -94,7 +119,7 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
       body: JSON.stringify(input),
     })
   } catch (err) {
-    const detail = describeChallengeError(err)
+    const detail = await describeChallengeError(err)
     if (detail) throw new Error(`Failed to create order: ${detail}`)
     throw err
   }

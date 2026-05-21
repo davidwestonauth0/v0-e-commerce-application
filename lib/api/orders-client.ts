@@ -1,5 +1,7 @@
 import "server-only"
+import { DPoP, protectedResourceRequest, isDPoPNonceError } from "oauth4webapi"
 import { auth0 } from "@/lib/auth0"
+import { getWebDpopKeyPair } from "@/lib/dpop"
 import type { Order, OrderItem, CartItem } from "@/lib/types"
 
 export interface OrderWithItems extends Order {
@@ -24,25 +26,60 @@ const APP_BASE_URL =
   process.env.APP_BASE_URL ||
   (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "http://localhost:3000")
 
-async function getFetcher() {
+// We deliberately bypass auth0.createFetcher / fetchWithAuth here.
+// The SDK's fetcher decides whether to send a DPoP proof by checking
+// `tokenSet.token_type === "DPoP"`. Auth0 doesn't always populate
+// token_type even when it issues a DPoP-bound access token (cnf.jkt set
+// on the JWT), in which case the fetcher silently sends Bearer and the
+// resource server rejects the request. Worse, createFetcher's
+// `{ ...options, getAccessToken }` overrides any user-supplied
+// getAccessToken with the SDK's default — so the natural workaround
+// (return the token as a string) doesn't work.
+//
+// Instead we drive oauth4webapi's protectedResourceRequest directly with
+// the DPoP key pair we already have for /authorize. The token's cnf.jkt
+// matches the proof's JWK thumbprint, so the resource server accepts it.
+async function callOrdersApi(
+  path: string,
+  init: { method: string; headers?: Record<string, string>; body?: string },
+): Promise<Response> {
   if (!auth0) {
     throw new Error("Auth0 is not configured")
   }
-  // The SDK's fetcher only sends DPoP when the stored tokenSet has
-  // `token_type: "DPoP"`. Some Auth0 tenants return DPoP-bound tokens
-  // (cnf.jkt set on the JWT) without populating that field, in which case
-  // the fetcher silently downgrades to Bearer and the resource server
-  // rejects the request. Returning the token as a *string* takes the
-  // fetcher's other branch, which uses the configured DPoP handle directly
-  // and never inspects token_type.
-  const auth0Client = auth0
-  return auth0Client.createFetcher(undefined, {
-    baseUrl: APP_BASE_URL,
-    getAccessToken: async (opts) => {
-      const tokenSet = await auth0Client.getAccessToken(opts)
-      return tokenSet.token
-    },
-  })
+  const tokenSet = await auth0.getAccessToken()
+  const accessToken = tokenSet.token
+  const keyPair = await getWebDpopKeyPair()
+  // oauth4webapi's DPoP() only consumes the clockSkew symbol off the client
+  // arg; we have no skew to declare, so an empty object is fine. The cast
+  // narrows away unrelated Client fields the type expects.
+  const dpop = DPoP(
+    {} as Parameters<typeof DPoP>[0],
+    { publicKey: keyPair.publicKey, privateKey: keyPair.privateKey },
+  )
+
+  const url = new URL(path, APP_BASE_URL)
+  const headers = new Headers(init.headers)
+
+  const send = () =>
+    protectedResourceRequest(
+      accessToken,
+      init.method,
+      url,
+      headers,
+      init.body,
+      { DPoP: dpop },
+    )
+
+  try {
+    return await send()
+  } catch (err) {
+    // If the resource server demands a fresh DPoP nonce, the handle has
+    // now learned it — retry once.
+    if (isDPoPNonceError(err)) {
+      return await send()
+    }
+    throw err
+  }
 }
 
 // oauth4webapi throws WWWAuthenticateChallengeError before returning the
@@ -104,10 +141,9 @@ async function describeChallengeError(err: unknown): Promise<string | null> {
 }
 
 export async function listOrdersForCurrentUser(): Promise<OrderWithItems[]> {
-  const fetcher = await getFetcher()
   let res: Response
   try {
-    res = await fetcher.fetchWithAuth("/api/orders", {
+    res = await callOrdersApi("/api/orders", {
       method: "GET",
       headers: { Accept: "application/json" },
     })
@@ -124,10 +160,9 @@ export async function listOrdersForCurrentUser(): Promise<OrderWithItems[]> {
 }
 
 export async function createOrder(input: CreateOrderInput): Promise<Order> {
-  const fetcher = await getFetcher()
   let res: Response
   try {
-    res = await fetcher.fetchWithAuth("/api/orders", {
+    res = await callOrdersApi("/api/orders", {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify(input),

@@ -19,8 +19,14 @@ export async function submitOrder(input: CreateOrderInput): Promise<SubmitOrderR
     }
     // The orders client throws on any 401 from /api/orders, including the
     // Authorization-header missing case which means the user has no Orders
-    // access token in their session at all.
-    if (/authorization header must be|access token validation failed|invalid_token/i.test(message)) {
+    // access token in their session at all. Same outcome when the SDK
+    // can't produce an access token (no/expired refresh token, missing
+    // session, etc.) — push the user back through login.
+    if (
+      /authorization header must be|access token validation failed|invalid_token|missing_session|missing_refresh_token|could not obtain access token|empty access token|user does not have an active session/i.test(
+        message,
+      )
+    ) {
       return { ok: false, needsLogin: true }
     }
     return { ok: false, error: message }

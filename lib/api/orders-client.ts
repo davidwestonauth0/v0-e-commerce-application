@@ -46,8 +46,19 @@ async function callOrdersApi(
   if (!auth0) {
     throw new Error("Auth0 is not configured")
   }
-  const tokenSet = await auth0.getAccessToken()
-  const accessToken = tokenSet.token
+  let accessToken: string
+  try {
+    const tokenSet = await auth0.getAccessToken()
+    if (!tokenSet?.token) {
+      throw new Error(
+        "Auth0 returned an empty access token. The session likely needs to be refreshed via re-authentication.",
+      )
+    }
+    accessToken = tokenSet.token
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err)
+    throw new Error(`Could not obtain access token from Auth0 session: ${detail}`)
+  }
   const keyPair = await getWebDpopKeyPair()
   // oauth4webapi's DPoP() only consumes the clockSkew symbol off the client
   // arg; we have no skew to declare, so an empty object is fine. The cast

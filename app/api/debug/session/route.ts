@@ -30,6 +30,52 @@ export async function GET() {
     return NextResponse.json({ envFlags, session: null })
   }
 
+  // Inspect the raw session structure — refresh-token presence and the
+  // per-audience accessTokens cache aren't exposed by getAccessToken().
+  const rawTokenSet = (session as unknown as {
+    tokenSet?: {
+      refreshToken?: string
+      accessToken?: string
+      audience?: string
+      scope?: string
+      requestedScope?: string
+      expiresAt?: number
+      token_type?: string
+    }
+    accessTokens?: Array<{
+      audience?: string
+      scope?: string
+      requestedScope?: string
+      expiresAt?: number
+      token_type?: string
+    }>
+  }).tokenSet
+  const sessionShape = {
+    hasRefreshToken: Boolean(rawTokenSet?.refreshToken),
+    primaryAudience: rawTokenSet?.audience,
+    primaryScope: rawTokenSet?.scope,
+    primaryRequestedScope: rawTokenSet?.requestedScope,
+    primaryTokenType: rawTokenSet?.token_type,
+    cachedAccessTokens:
+      (
+        session as unknown as {
+          accessTokens?: Array<{
+            audience?: string
+            scope?: string
+            requestedScope?: string
+            expiresAt?: number
+            token_type?: string
+          }>
+        }
+      ).accessTokens?.map((a) => ({
+        audience: a.audience,
+        scope: a.scope,
+        requestedScope: a.requestedScope,
+        expiresAt: a.expiresAt,
+        token_type: a.token_type,
+      })) ?? [],
+  }
+
   let tokenInfo: Record<string, unknown> = {}
   try {
     const tokenSet = await auth0.getAccessToken()
@@ -49,6 +95,7 @@ export async function GET() {
   return NextResponse.json({
     envFlags,
     user: { sub: session.user?.sub, email: session.user?.email },
+    sessionShape,
     tokenInfo,
   })
 }

@@ -1,11 +1,12 @@
 import "server-only"
 import { tool } from "ai"
 import { z } from "zod"
-import { google } from "googleapis"
-import { GaxiosError } from "gaxios"
 import { TokenVaultError } from "@auth0/ai/interrupts"
 
 import { getGoogleAccessToken, withCalendar } from "@/lib/auth0-ai"
+
+const CALENDAR_EVENTS_URL =
+  "https://www.googleapis.com/calendar/v3/calendars/primary/events"
 
 export const scheduleDeliveryReminderTool = withCalendar(
   tool({
@@ -33,43 +34,54 @@ export const scheduleDeliveryReminderTool = withCalendar(
     }),
     execute: async ({ order_number, delivery_date, summary, description }) => {
       const accessToken = await getGoogleAccessToken()
-      try {
-        const calendar = google.calendar("v3")
-        const auth = new google.auth.OAuth2()
-        auth.setCredentials({ access_token: accessToken })
+      const eventSummary = summary || `Order ${order_number} delivery`
 
-        const eventSummary = summary || `Order ${order_number} delivery`
-        const response = await calendar.events.insert({
-          auth,
-          calendarId: "primary",
-          requestBody: {
-            summary: eventSummary,
-            description:
-              description ||
-              `Reminder: MAISON order ${order_number} is expected to arrive today.`,
-            start: { date: delivery_date },
-            end: { date: delivery_date },
-            reminders: {
-              useDefault: false,
-              overrides: [{ method: "popup", minutes: 60 * 9 }],
-            },
-          },
-        })
+      const body = {
+        summary: eventSummary,
+        description:
+          description ||
+          `Reminder: MAISON order ${order_number} is expected to arrive today.`,
+        start: { date: delivery_date },
+        end: { date: delivery_date },
+        reminders: {
+          useDefault: false,
+          overrides: [{ method: "popup", minutes: 60 * 9 }],
+        },
+      }
 
-        return {
-          success: true,
-          event_id: response.data.id,
-          html_link: response.data.htmlLink,
-          summary: eventSummary,
-          delivery_date,
-        }
-      } catch (err: unknown) {
-        if (err instanceof GaxiosError && (err as GaxiosError).status === 401) {
-          throw new TokenVaultError(
-            "Authorization required to access the Token Vault connection.",
-          )
-        }
-        throw err
+      const response = await fetch(CALENDAR_EVENTS_URL, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      })
+
+      if (response.status === 401) {
+        throw new TokenVaultError(
+          "Authorization required to access the Token Vault connection.",
+        )
+      }
+
+      if (!response.ok) {
+        const errText = await response.text().catch(() => "")
+        throw new Error(
+          `Google Calendar API error ${response.status}: ${errText || response.statusText}`,
+        )
+      }
+
+      const data = (await response.json()) as {
+        id?: string
+        htmlLink?: string
+      }
+
+      return {
+        success: true,
+        event_id: data.id,
+        html_link: data.htmlLink,
+        summary: eventSummary,
+        delivery_date,
       }
     },
   }),

@@ -7,26 +7,18 @@ import Link from "next/link"
 import type { User } from "@auth0/nextjs-auth0/types"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
 import { useCart } from "@/lib/cart-context"
 import { toast } from "sonner"
 import { FieldGroup, Field, FieldLabel } from "@/components/ui/field"
+import { formatGBP } from "@/lib/format"
 import { submitOrder } from "@/app/(store)/checkout/actions"
 import {
   prefillFromUser,
   buildSignupUrl,
   buildScopeUpgradeUrl,
 } from "@/lib/checkout/prefill"
-
-const US_STATES = [
-  "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA",
-  "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD",
-  "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ",
-  "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC",
-  "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY"
-]
 
 interface CheckoutFormProps {
   user: User | null
@@ -51,9 +43,9 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
     country: initial.country,
   })
 
-  const tax = subtotal * 0.08
-  const shipping = subtotal >= 100 ? 0 : 9.99
-  const total = subtotal + tax + shipping
+  const vat = subtotal * 0.2
+  const shipping = subtotal >= 100 ? 0 : 4.99
+  const total = subtotal + vat + shipping
 
   const handleChange = (field: string, value: string) => {
     setFormData((prev) => ({ ...prev, [field]: value }))
@@ -220,9 +212,9 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
                 onChange={(e) => handleChange("address_line2", e.target.value)}
               />
             </Field>
-            <FieldGroup className="grid grid-cols-3 gap-4">
+            <FieldGroup className="grid grid-cols-2 gap-4">
               <Field>
-                <FieldLabel>City</FieldLabel>
+                <FieldLabel>Town / City</FieldLabel>
                 <Input
                   required
                   value={formData.city}
@@ -230,30 +222,28 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
                 />
               </Field>
               <Field>
-                <FieldLabel>State</FieldLabel>
-                <Select
+                <FieldLabel>County (optional)</FieldLabel>
+                <Input
                   value={formData.state}
-                  onValueChange={(value) => handleChange("state", value)}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="State" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {US_STATES.map((state) => (
-                      <SelectItem key={state} value={state}>
-                        {state}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  onChange={(e) => handleChange("state", e.target.value)}
+                />
               </Field>
+            </FieldGroup>
+            <FieldGroup className="grid grid-cols-2 gap-4">
               <Field>
-                <FieldLabel>ZIP Code</FieldLabel>
+                <FieldLabel>Postcode</FieldLabel>
                 <Input
                   required
                   value={formData.postal_code}
-                  onChange={(e) => handleChange("postal_code", e.target.value)}
+                  onChange={(e) =>
+                    handleChange("postal_code", e.target.value.toUpperCase())
+                  }
+                  autoComplete="postal-code"
                 />
+              </Field>
+              <Field>
+                <FieldLabel>Country</FieldLabel>
+                <Input value="United Kingdom" disabled readOnly />
               </Field>
             </FieldGroup>
           </div>
@@ -273,7 +263,7 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
                   Processing...
                 </>
               ) : (
-                `Complete Order - $${total.toFixed(2)}`
+                `Complete Order - ${formatGBP(total)}`
               )}
             </Button>
           ) : (
@@ -284,7 +274,7 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
                 className="w-full"
                 onClick={redirectForSignup}
               >
-                Create account & continue - ${total.toFixed(2)}
+                Create account & continue - {formatGBP(total)}
               </Button>
               <Button asChild type="button" variant="outline" size="lg" className="w-full">
                 <a href="/auth/login?returnTo=/checkout">
@@ -325,7 +315,7 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
                     </p>
                   </div>
                   <span className="text-sm font-medium">
-                    ${(item.unit_price * item.quantity).toFixed(2)}
+                    {formatGBP(item.unit_price * item.quantity)}
                   </span>
                 </div>
               ))}
@@ -336,15 +326,15 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
             <div className="space-y-2 text-sm">
               <div className="flex justify-between">
                 <span className="text-muted-foreground">Subtotal</span>
-                <span>${subtotal.toFixed(2)}</span>
+                <span>{formatGBP(subtotal)}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-muted-foreground">Shipping</span>
-                <span>{shipping === 0 ? "FREE" : `$${shipping.toFixed(2)}`}</span>
+                <span>{shipping === 0 ? "FREE" : formatGBP(shipping)}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-muted-foreground">Tax</span>
-                <span>${tax.toFixed(2)}</span>
+                <span className="text-muted-foreground">VAT (20%)</span>
+                <span>{formatGBP(vat)}</span>
               </div>
             </div>
 
@@ -352,7 +342,7 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
 
             <div className="flex justify-between font-semibold text-lg">
               <span>Total</span>
-              <span>${total.toFixed(2)}</span>
+              <span>{formatGBP(total)}</span>
             </div>
           </div>
         </div>

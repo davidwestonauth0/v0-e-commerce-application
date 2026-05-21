@@ -128,8 +128,8 @@ export async function POST(request: Request) {
   }
 
   const subtotal = items.reduce((sum, item) => sum + item.unit_price * item.quantity, 0)
-  const tax = subtotal * 0.08
-  const shipping_cost = subtotal >= 100 ? 0 : 9.99
+  const tax = subtotal * 0.2
+  const shipping_cost = subtotal >= 100 ? 0 : 4.99
   const total = subtotal + tax + shipping_cost
 
   const { data: order, error: orderError } = await supabase

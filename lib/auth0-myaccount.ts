@@ -1,4 +1,7 @@
+import "server-only"
+import { DPoP, protectedResourceRequest, isDPoPNonceError } from "oauth4webapi"
 import { auth0, getDomain } from "@/lib/auth0"
+import { getWebDpopKeyPair } from "@/lib/dpop"
 
 export interface AuthenticationMethod {
   id: string
@@ -54,20 +57,49 @@ async function getMyAccountToken(): Promise<string> {
   }
 }
 
+// Same shape as lib/api/orders-client.ts: drive oauth4webapi's
+// protectedResourceRequest directly with our DPoP key pair instead of relying
+// on the SDK fetcher. The SDK only sends DPoP when token_type === "DPoP",
+// which Auth0 doesn't always set even when issuing a DPoP-bound token, so the
+// fetcher silently downgrades to Bearer and the My Account API rejects it.
 async function callMyAccountApi(
   path: string,
-  init?: RequestInit
+  init?: { method?: string; headers?: Record<string, string>; body?: string },
 ): Promise<Response> {
-  const token = await getMyAccountToken()
-  return fetch(`${getBaseUrl()}${path}`, {
-    ...init,
-    headers: {
-      ...(init?.headers ?? {}),
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    cache: "no-store",
-  })
+  const accessToken = await getMyAccountToken()
+  const keyPair = await getWebDpopKeyPair()
+  const dpop = DPoP(
+    {} as Parameters<typeof DPoP>[0],
+    { publicKey: keyPair.publicKey, privateKey: keyPair.privateKey },
+  )
+
+  const url = new URL(`${getBaseUrl()}${path}`)
+  const method = init?.method ?? "GET"
+  const headers = new Headers(init?.headers)
+  if (init?.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json")
+  }
+
+  const send = () =>
+    protectedResourceRequest(
+      accessToken,
+      method,
+      url,
+      headers,
+      init?.body,
+      { DPoP: dpop },
+    )
+
+  try {
+    return await send()
+  } catch (err) {
+    // Auth0 may demand a fresh DPoP nonce on the first request. The DPoP
+    // handle has now learned the nonce — retry once.
+    if (isDPoPNonceError(err)) {
+      return await send()
+    }
+    throw err
+  }
 }
 
 export async function listAuthenticationMethods(): Promise<AuthenticationMethod[]> {
@@ -75,7 +107,7 @@ export async function listAuthenticationMethods(): Promise<AuthenticationMethod[
   if (!res.ok) {
     throw new MyAccountApiError(
       `Failed to list authentication methods: ${res.status} ${res.statusText}`,
-      res.status
+      res.status,
     )
   }
   const data = (await res.json()) as
@@ -85,13 +117,14 @@ export async function listAuthenticationMethods(): Promise<AuthenticationMethod[
 }
 
 export async function deleteAuthenticationMethod(id: string): Promise<void> {
-  const res = await callMyAccountApi(`/authentication-methods/${encodeURIComponent(id)}`, {
-    method: "DELETE",
-  })
+  const res = await callMyAccountApi(
+    `/authentication-methods/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+  )
   if (!res.ok && res.status !== 204) {
     throw new MyAccountApiError(
       `Failed to delete authentication method: ${res.status} ${res.statusText}`,
-      res.status
+      res.status,
     )
   }
 }

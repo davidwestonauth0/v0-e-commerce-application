@@ -174,7 +174,7 @@ export function registerTools(server: McpServer) {
               city: args.shipping_address.city,
               state: args.shipping_address.state,
               postal_code: args.shipping_address.postal_code,
-              country: args.shipping_address.country ?? "US",
+              country: args.shipping_address.country ?? "GB",
             },
           })
           return jsonContent({

@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server"
 import type { Product } from "@/lib/types"
 import { AddToCartButton } from "./add-to-cart-button"
 import { Badge } from "@/components/ui/badge"
+import { formatGBP } from "@/lib/format"
 
 interface ProductPageProps {
   params: Promise<{ id: string }>
@@ -76,10 +77,10 @@ export default async function ProductPage({ params }: ProductPageProps) {
             </p>
             <h1 className="text-3xl font-semibold mb-4">{product.name}</h1>
             <div className="flex items-center gap-3">
-              <span className="text-2xl font-semibold">${product.price.toFixed(2)}</span>
+              <span className="text-2xl font-semibold">{formatGBP(product.price)}</span>
               {hasDiscount && (
                 <span className="text-lg text-muted-foreground line-through">
-                  ${product.compare_at_price!.toFixed(2)}
+                  {formatGBP(product.compare_at_price!)}
                 </span>
               )}
             </div>
@@ -120,8 +121,9 @@ export default async function ProductPage({ params }: ProductPageProps) {
 
           {/* Shipping Info */}
           <div className="border-t border-border pt-6 space-y-2 text-sm text-muted-foreground">
-            <p>Free shipping on orders over $100</p>
+            <p>Free UK shipping on orders over £100</p>
             <p>Free returns within 30 days</p>
+            <p>Prices include VAT</p>
           </div>
         </div>
       </div>

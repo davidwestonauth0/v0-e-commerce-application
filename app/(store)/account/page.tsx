@@ -12,6 +12,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { SecuritySection } from "@/components/account/security-section"
+import { formatGBP } from "@/lib/format"
 
 const statusColors: Record<string, string> = {
   pending: "bg-yellow-100 text-yellow-800",
@@ -125,7 +126,7 @@ export default async function AccountPage() {
                       <div>
                         <p className="font-semibold">{order.order_number}</p>
                         <p className="text-sm text-muted-foreground">
-                          {new Date(order.created_at).toLocaleDateString("en-US", {
+                          {new Date(order.created_at).toLocaleDateString("en-GB", {
                             year: "numeric",
                             month: "long",
                             day: "numeric",
@@ -136,7 +137,7 @@ export default async function AccountPage() {
                         <Badge className={statusColors[order.status] || ""}>
                           {order.status.charAt(0).toUpperCase() + order.status.slice(1)}
                         </Badge>
-                        <span className="font-semibold">${Number(order.total).toFixed(2)}</span>
+                        <span className="font-semibold">{formatGBP(order.total)}</span>
                       </div>
                     </div>
                     
@@ -151,7 +152,7 @@ export default async function AccountPage() {
                             {item.size && ` (${item.size})`}
                             {item.color && ` - ${item.color}`}
                           </span>
-                          <span>${Number(item.total_price).toFixed(2)}</span>
+                          <span>{formatGBP(item.total_price)}</span>
                         </div>
                       ))}
                     </div>

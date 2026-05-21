@@ -4,6 +4,7 @@ import Image from "next/image"
 import Link from "next/link"
 import type { Product } from "@/lib/types"
 import { Badge } from "@/components/ui/badge"
+import { formatGBP } from "@/lib/format"
 
 interface ProductCardProps {
   product: Product
@@ -50,11 +51,11 @@ export function ProductCard({ product }: ProductCardProps) {
         </h3>
         <div className="flex items-center gap-2">
           <span className="font-semibold text-foreground">
-            ${product.price.toFixed(2)}
+            {formatGBP(product.price)}
           </span>
           {hasDiscount && (
             <span className="text-sm text-muted-foreground line-through">
-              ${product.compare_at_price!.toFixed(2)}
+              {formatGBP(product.compare_at_price!)}
             </span>
           )}
         </div>

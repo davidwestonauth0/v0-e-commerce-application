@@ -104,7 +104,7 @@ function ToolOutputDisplay({ output, toolName }: { output: unknown; toolName: st
           <div key={i} className="flex items-center justify-between p-2 bg-background rounded border">
             <span className="font-medium">{p.name}</span>
             <div className="flex items-center gap-2">
-              <span className="text-accent font-semibold">${p.price}</span>
+              <span className="text-accent font-semibold">£{p.price}</span>
               {typeof p.stock_quantity === "number" && (
                 <Badge variant="outline" className="text-xs">
                   {p.stock_quantity > 0 ? `${p.stock_quantity} in stock` : "Out of stock"}
@@ -124,7 +124,7 @@ function ToolOutputDisplay({ output, toolName }: { output: unknown; toolName: st
           <ShoppingCart className="h-4 w-4" />
           Order {String(data.order_number)} placed!
         </div>
-        <p className="text-sm mt-1">Total: ${String(data.total)}</p>
+        <p className="text-sm mt-1">Total: £{String(data.total)}</p>
       </div>
     )
   }
@@ -188,7 +188,7 @@ export default function AgentPage() {
   }
 
   const suggestedQueries = [
-    "Show me some dresses under $200",
+    "Show me some dresses under £200",
     "What tops do you have in stock?",
     "I want to buy the Oxford Shirt in size M",
     "Set a reminder for my last order's delivery on Friday",

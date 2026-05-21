@@ -21,7 +21,12 @@ export interface CheckoutPrefill {
   hasAddressClaim: boolean
 }
 
-const ORDERS_SCOPE = "openid profile email offline_access orders:write"
+// Keep this in sync with lib/auth0.ts authorizationParameters.scope so a
+// scope-upgrade redirect doesn't drop scopes the session already has — Auth0
+// returns only what's asked for, so omitting orders:read here would silently
+// downgrade the session.
+const SESSION_SCOPE =
+  "openid profile email offline_access orders:read orders:write"
 
 function emptyPrefill(): CheckoutPrefill {
   return {
@@ -33,7 +38,7 @@ function emptyPrefill(): CheckoutPrefill {
     city: "",
     state: "",
     postal_code: "",
-    country: "US",
+    country: "GB",
     hasAddressClaim: false,
   }
 }
@@ -59,7 +64,7 @@ export function prefillFromUser(user: User | null | undefined): CheckoutPrefill 
     city: a?.locality ?? "",
     state: a?.region ?? "",
     postal_code: a?.postal_code ?? "",
-    country: a?.country ?? "US",
+    country: a?.country ?? "GB",
     hasAddressClaim: Boolean(a?.street_address && a?.locality && a?.postal_code),
   }
 }
@@ -111,7 +116,7 @@ export function buildSignupUrl(form: CheckoutFormSnapshot): string {
   )
   const params = new URLSearchParams({
     screen_hint: "signup",
-    scope: ORDERS_SCOPE,
+    scope: SESSION_SCOPE,
     account_details: accountDetails,
     returnTo: "/checkout",
   })
@@ -122,13 +127,19 @@ export function buildSignupUrl(form: CheckoutFormSnapshot): string {
 }
 
 /**
- * Build a /auth/login URL that triggers Auth0's progressive-profile / consent
- * flow to acquire the `orders:write` scope (and any missing address claim).
- * The user keeps their existing session; Auth0 prompts for the missing data.
+ * Build a /auth/login URL that bumps an existing session through Auth0's
+ * progressive-profile flow to fill in the OIDC `address` claim. We re-request
+ * the full SESSION_SCOPE so granted scopes (orders:read, orders:write, …) are
+ * preserved on the new token — Auth0 issues only what's asked for.
+ *
+ * The custom `prompt_profile=address` param is the trigger the tenant-side
+ * Action / Form keys off to render the profiling step. `prompt=login` would
+ * force re-auth instead of profile collection, so we use a custom param.
  */
 export function buildScopeUpgradeUrl(returnTo: string = "/checkout"): string {
   const params = new URLSearchParams({
-    scope: ORDERS_SCOPE,
+    scope: SESSION_SCOPE,
+    prompt_profile: "address",
     returnTo,
   })
   return `/auth/login?${params.toString()}`

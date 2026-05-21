@@ -7,13 +7,14 @@ import { Button } from "@/components/ui/button"
 import { useCart } from "@/lib/cart-context"
 import { Separator } from "@/components/ui/separator"
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyContent } from "@/components/ui/empty"
+import { formatGBP } from "@/lib/format"
 
 export default function CartPage() {
   const { items, removeItem, updateQuantity, subtotal } = useCart()
-  
-  const tax = subtotal * 0.08
-  const shipping = subtotal >= 100 ? 0 : 9.99
-  const total = subtotal + tax + shipping
+
+  const vat = subtotal * 0.2
+  const shipping = subtotal >= 100 ? 0 : 4.99
+  const total = subtotal + vat + shipping
 
   if (items.length === 0) {
     return (
@@ -92,7 +93,7 @@ export default function CartPage() {
                   </div>
                   
                   <span className="font-medium">
-                    ${(item.unit_price * item.quantity).toFixed(2)}
+                    {formatGBP(item.unit_price * item.quantity)}
                   </span>
                 </div>
               </div>
@@ -117,28 +118,28 @@ export default function CartPage() {
             <div className="space-y-3 text-sm">
               <div className="flex justify-between">
                 <span className="text-muted-foreground">Subtotal</span>
-                <span>${subtotal.toFixed(2)}</span>
+                <span>{formatGBP(subtotal)}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-muted-foreground">Estimated Tax</span>
-                <span>${tax.toFixed(2)}</span>
+                <span className="text-muted-foreground">VAT (20%)</span>
+                <span>{formatGBP(vat)}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-muted-foreground">Shipping</span>
-                <span>{shipping === 0 ? "FREE" : `$${shipping.toFixed(2)}`}</span>
+                <span>{shipping === 0 ? "FREE" : formatGBP(shipping)}</span>
               </div>
               {subtotal < 100 && (
                 <p className="text-xs text-muted-foreground">
-                  Add ${(100 - subtotal).toFixed(2)} more for free shipping
+                  Add {formatGBP(100 - subtotal)} more for free UK shipping
                 </p>
               )}
             </div>
-            
+
             <Separator className="my-4" />
-            
+
             <div className="flex justify-between font-semibold mb-6">
               <span>Total</span>
-              <span>${total.toFixed(2)}</span>
+              <span>{formatGBP(total)}</span>
             </div>
             
             <Button asChild className="w-full gap-2">

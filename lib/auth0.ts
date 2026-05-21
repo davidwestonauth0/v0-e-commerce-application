@@ -1,4 +1,5 @@
 import { Auth0Client } from "@auth0/nextjs-auth0/server"
+import { NextResponse } from "next/server"
 
 // Extract domain from AUTH0_ISSUER_BASE_URL (removes https:// prefix)
 export function getDomain(): string {
@@ -41,6 +42,26 @@ export const auth0 = isAuth0Configured
       authorizationParameters: {
         audience: ORDERS_AUDIENCE || undefined,
         scope: "openid profile email offline_access",
+      },
+      // Errors that surface AFTER Auth0 has already redirected back to
+      // /auth/callback (token exchange failures, state mismatch, discovery
+      // failures, etc.) bypass the proxy interception in proxy.ts because the
+      // callback URL doesn't contain `?error=...`. Forward those to the same
+      // /auth/error page with whatever the SDK gave us.
+      async onCallback(error, ctx) {
+        const base = ctx.appBaseUrl || appBaseUrl
+        if (error) {
+          const params = new URLSearchParams()
+          if (error.code) params.set("error", error.code)
+          if (error.message) params.set("error_description", error.message)
+          // AuthorizationCodeGrantError, AccessTokenError, etc. wrap an
+          // OAuth2Error with the actual code/description from /oauth/token.
+          const cause = (error as { cause?: { code?: string; message?: string } }).cause
+          if (cause?.code) params.set("error", cause.code)
+          if (cause?.message) params.set("error_description", cause.message)
+          return NextResponse.redirect(new URL(`/auth/error?${params}`, base))
+        }
+        return NextResponse.redirect(new URL(ctx.returnTo || "/", base))
       },
     })
   : null

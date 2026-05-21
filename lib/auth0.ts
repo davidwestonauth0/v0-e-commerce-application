@@ -1,5 +1,4 @@
 import { Auth0Client } from "@auth0/nextjs-auth0/server"
-import { NextResponse } from "next/server"
 
 // Extract domain from AUTH0_ISSUER_BASE_URL (removes https:// prefix)
 export function getDomain(): string {
@@ -42,21 +41,6 @@ export const auth0 = isAuth0Configured
       authorizationParameters: {
         audience: ORDERS_AUDIENCE || undefined,
         scope: "openid profile email offline_access",
-      },
-      async onCallback(error, ctx) {
-        const base = ctx.appBaseUrl || appBaseUrl
-        if (error) {
-          const params = new URLSearchParams()
-          // OAuth2Error shape: { code, message }. Other SdkErrors expose code + message too.
-          // The /auth/error page reads `error` and `error_description` from the query.
-          if (error.code) params.set("error", error.code)
-          if (error.message) params.set("error_description", error.message)
-          // Auth0 sometimes attaches a tracking id on the underlying cause.
-          const cause = (error as { cause?: { tracking?: string } }).cause
-          if (cause?.tracking) params.set("tracking", cause.tracking)
-          return NextResponse.redirect(new URL(`/auth/error?${params}`, base))
-        }
-        return NextResponse.redirect(new URL(ctx.returnTo || "/", base))
       },
     })
   : null

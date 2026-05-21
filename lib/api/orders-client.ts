@@ -28,7 +28,21 @@ async function getFetcher() {
   if (!auth0) {
     throw new Error("Auth0 is not configured")
   }
-  return auth0.createFetcher(undefined, { baseUrl: APP_BASE_URL })
+  // The SDK's fetcher only sends DPoP when the stored tokenSet has
+  // `token_type: "DPoP"`. Some Auth0 tenants return DPoP-bound tokens
+  // (cnf.jkt set on the JWT) without populating that field, in which case
+  // the fetcher silently downgrades to Bearer and the resource server
+  // rejects the request. Returning the token as a *string* takes the
+  // fetcher's other branch, which uses the configured DPoP handle directly
+  // and never inspects token_type.
+  const auth0Client = auth0
+  return auth0Client.createFetcher(undefined, {
+    baseUrl: APP_BASE_URL,
+    getAccessToken: async (opts) => {
+      const tokenSet = await auth0Client.getAccessToken(opts)
+      return tokenSet.token
+    },
+  })
 }
 
 // oauth4webapi throws WWWAuthenticateChallengeError before returning the

@@ -96,6 +96,16 @@ export default async function AccountPage() {
                 <p className="mt-2 text-xs text-muted-foreground font-mono break-words">
                   {ordersError}
                 </p>
+                {/* Detected Bearer session — surface a recovery action that
+                    triggers a full-page redirect through the Auth0 logout
+                    flow, so the next sign-in mints a DPoP-bound token. */}
+                {/got: Bearer/i.test(ordersError) && (
+                  <div className="mt-4">
+                    <Button asChild variant="outline" size="sm">
+                      <a href="/auth/logout">Re-authenticate to enable DPoP</a>
+                    </Button>
+                  </div>
+                )}
               </div>
             ) : orders.length === 0 ? (
               <div className="bg-card border border-border rounded-lg p-8 text-center">

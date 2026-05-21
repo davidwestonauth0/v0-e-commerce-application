@@ -120,14 +120,17 @@ export function Header({ user }: HeaderProps) {
                 </Button>
               </Link>
             ) : (
-              <Link href="/auth/login">
+              // Plain <a> — /auth/login is handled by Auth0 middleware which
+              // returns a redirect; <Link> would soft-fetch the RSC payload
+              // and the redirect would be swallowed.
+              <a href="/auth/login">
                 <Button variant="ghost" size="sm" className="hidden sm:flex">
                   Sign In
                 </Button>
                 <Button variant="ghost" size="icon" className="sm:hidden">
                   <User className="h-5 w-5" />
                 </Button>
-              </Link>
+              </a>
             )}
 
             {/* Cart */}

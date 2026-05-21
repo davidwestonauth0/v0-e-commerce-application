@@ -77,7 +77,10 @@ export default async function AccountPage() {
             </p>
           </div>
           <Button asChild variant="outline">
-            <Link href="/auth/logout">Sign Out</Link>
+            {/* Plain <a> — /auth/logout is handled by Auth0 middleware and
+                returns a redirect; Next.js <Link> would soft-fetch the RSC
+                payload and the redirect would be swallowed. */}
+            <a href="/auth/logout">Sign Out</a>
           </Button>
         </div>
 

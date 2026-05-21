@@ -27,13 +27,17 @@ export class OrdersAuthError extends Error {
   }
 
   toResponse(): Response {
+    // HTTP header values are ByteString-encoded — any character > 0xFF (e.g.
+    // an em dash) makes Response construction throw. The full unicode message
+    // still goes in the JSON body; the header gets a sanitised copy.
+    const headerSafeDescription = this.description.replace(/[^\x20-\x7e]/g, "?")
     return new Response(
       JSON.stringify({ error: this.errorCode, error_description: this.description }),
       {
         status: 401,
         headers: {
           "Content-Type": "application/json",
-          "WWW-Authenticate": `DPoP error="${this.errorCode}", error_description="${this.description}"`,
+          "WWW-Authenticate": `DPoP error="${this.errorCode}", error_description="${headerSafeDescription}"`,
         },
       },
     )
@@ -90,9 +94,11 @@ export async function verifyOrdersAccess(request: Request): Promise<OrdersAccess
   const match = authHeader.match(/^DPoP\s+(.+)$/i)
   if (!match) {
     const receivedScheme = authHeader.split(/\s+/)[0] || "(none)"
+    // Keep this string ASCII — it goes into the WWW-Authenticate header,
+    // which is encoded as ByteString and rejects characters > 0xFF.
     const hint =
       receivedScheme.toLowerCase() === "bearer"
-        ? "session has a Bearer token — sign out and sign back in after enabling DPoP"
+        ? "session has a Bearer token; sign out and sign back in after enabling DPoP"
         : "missing DPoP-bound access token"
     throw new OrdersAuthError(
       `Authorization header must be 'DPoP <token>' (got: ${receivedScheme}; ${hint})`,

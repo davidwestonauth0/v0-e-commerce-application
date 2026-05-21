@@ -144,12 +144,12 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
               <p className="text-muted-foreground">
                 Fill in your details and we&apos;ll create your MAISON account in
                 one step. Already have an account?{" "}
-                <Link
+                <a
                   href="/auth/login?returnTo=/checkout"
                   className="underline font-medium"
                 >
                   Sign in
-                </Link>
+                </a>
                 .
               </p>
             </div>
@@ -287,9 +287,9 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
                 Create account & continue - ${total.toFixed(2)}
               </Button>
               <Button asChild type="button" variant="outline" size="lg" className="w-full">
-                <Link href="/auth/login?returnTo=/checkout">
+                <a href="/auth/login?returnTo=/checkout">
                   Sign in & continue
-                </Link>
+                </a>
               </Button>
             </div>
           )}

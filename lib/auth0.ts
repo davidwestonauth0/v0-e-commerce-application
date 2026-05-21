@@ -41,7 +41,7 @@ export const auth0 = isAuth0Configured
       useDPoP,
       authorizationParameters: {
         audience: ORDERS_AUDIENCE || undefined,
-        scope: "openid profile email offline_access",
+        scope: "openid profile email offline_access orders:read orders:write",
       },
       // Errors that surface AFTER Auth0 has already redirected back to
       // /auth/callback (token exchange failures, state mismatch, discovery

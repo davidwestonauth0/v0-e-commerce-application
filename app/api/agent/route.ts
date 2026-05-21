@@ -1,176 +1,79 @@
+import { NextResponse } from "next/server"
 import {
-  ToolLoopAgent,
-  createAgentUIStreamResponse,
-  tool,
+  streamText,
+  convertToModelMessages,
   stepCountIs,
+  createUIMessageStream,
+  createUIMessageStreamResponse,
+  type Tool,
+  type UIMessage,
+  type UIMessageStreamWriter,
 } from "ai"
-import { z } from "zod"
-import {
-  queryProducts,
-  checkStock,
-  createOrder,
-  getOrderStatus,
-  getCustomerOrders,
-} from "@/lib/mcp/tools"
+import { setAIContext } from "@auth0/ai-vercel"
+import { errorSerializer, withInterruptions } from "@auth0/ai-vercel/interrupts"
 
-// Define the shopping agent with MCP-like tools
-const shoppingAgent = new ToolLoopAgent({
-  model: "openai/gpt-4o",
-  instructions: `You are MAISON's AI Shopping Assistant, helping customers browse and purchase premium fashion items.
+import { auth0 } from "@/lib/auth0"
+import { openMcpSession } from "@/lib/agent/mcp-client"
+import { scheduleDeliveryReminderTool } from "@/lib/agent/calendar-tool"
 
-You have access to the following capabilities:
-- Search and browse products by category, price, or keywords
-- Check stock availability for specific items
-- Help customers place orders
-- Check order status and history
+const SYSTEM_PROMPT = `You are MAISON's AI Shopping Assistant, helping customers browse and purchase premium fashion items.
 
-Be helpful, friendly, and fashion-savvy. When showing products, provide clear details about pricing, availability, and options. 
-Guide users through the shopping experience and help them find items that match their preferences.
+You have access to:
+- Search and browse products by category, price, or keywords (query_products, check_stock).
+- Place orders (create_order) and check order history/status (get_customer_orders, get_order_status).
+- Schedule a Google Calendar reminder for an order delivery (schedule_delivery_reminder). Only use this when the user explicitly asks for a reminder.
 
-Important guidelines:
-- Always confirm important actions like placing orders before executing them
-- When showing multiple products, present them in a clear, organized way
-- If a product is out of stock, suggest similar alternatives
-- Be proactive in helping customers complete their shopping journey`,
+Be helpful, friendly, and fashion-savvy. Always confirm important actions like placing orders before executing them. Present products clearly with pricing and availability.
 
-  tools: {
-    searchProducts: tool({
-      description: "Search for products in the fashion catalog. Use this to help customers find items by category, name, or price range.",
-      inputSchema: z.object({
-        category: z.string().optional().describe("Category: tops, bottoms, dresses, outerwear, accessories"),
-        search: z.string().optional().describe("Search term for product name or description"),
-        min_price: z.number().optional().describe("Minimum price filter"),
-        max_price: z.number().optional().describe("Maximum price filter"),
-        in_stock_only: z.boolean().optional().describe("Only show items in stock"),
-        limit: z.number().optional().describe("Maximum number of results (default: 5)"),
-      }),
-      execute: async (args) => {
-        const products = await queryProducts({ ...args, limit: args.limit || 5 })
-        return {
-          count: products.length,
-          products: products.map((p) => ({
-            id: p.id,
-            name: p.name,
-            description: p.description,
-            price: `$${p.price.toFixed(2)}`,
-            category: p.category,
-            stock: p.stock_quantity > 0 ? `${p.stock_quantity} in stock` : "Out of stock",
-            colors: p.colors,
-            sizes: p.sizes,
-          })),
-        }
-      },
-    }),
-
-    checkProductStock: tool({
-      description: "Check the stock availability for a specific product by ID or SKU",
-      inputSchema: z.object({
-        product_id: z.string().optional().describe("Product UUID"),
-        sku: z.string().optional().describe("Product SKU code"),
-      }),
-      execute: async (args) => {
-        const result = await checkStock(args)
-        return {
-          name: result.product.name,
-          sku: result.product.sku,
-          price: `$${result.product.price.toFixed(2)}`,
-          in_stock: result.in_stock,
-          quantity_available: result.stock_quantity,
-          sizes: result.product.sizes,
-          colors: result.product.colors,
-        }
-      },
-    }),
-
-    placeOrder: tool({
-      description: "Place an order for a customer. Requires customer email, items to order, and shipping address. Only call this after confirming with the customer.",
-      inputSchema: z.object({
-        customer_email: z.string().describe("Customer's email address"),
-        items: z.array(z.object({
-          product_id: z.string().describe("Product UUID"),
-          quantity: z.number().describe("Quantity to order"),
-          size: z.string().optional().describe("Size selection"),
-          color: z.string().optional().describe("Color selection"),
-        })).describe("Items to order"),
-        shipping_address: z.object({
-          first_name: z.string(),
-          last_name: z.string(),
-          address_line1: z.string(),
-          address_line2: z.string().optional(),
-          city: z.string(),
-          state: z.string(),
-          postal_code: z.string(),
-          country: z.string().optional(),
-        }).describe("Shipping address"),
-      }),
-      execute: async (args) => {
-        const order = await createOrder(args)
-        return {
-          success: true,
-          order_number: order.order_number,
-          status: order.status,
-          subtotal: `$${Number(order.subtotal).toFixed(2)}`,
-          tax: `$${Number(order.tax).toFixed(2)}`,
-          shipping: `$${Number(order.shipping_cost).toFixed(2)}`,
-          total: `$${Number(order.total).toFixed(2)}`,
-          message: `Order ${order.order_number} has been placed successfully!`,
-        }
-      },
-    }),
-
-    checkOrderStatus: tool({
-      description: "Check the status of an existing order by order number",
-      inputSchema: z.object({
-        order_number: z.string().describe("Order number (e.g., ORD-ABC123-XYZ)"),
-      }),
-      execute: async (args) => {
-        const { order, items } = await getOrderStatus(args)
-        return {
-          order_number: order.order_number,
-          status: order.status,
-          payment_status: order.payment_status,
-          total: `$${Number(order.total).toFixed(2)}`,
-          created_at: new Date(order.created_at).toLocaleDateString(),
-          items: items.map((i) => ({
-            name: i.product_name,
-            quantity: i.quantity,
-            size: i.size,
-            color: i.color,
-            price: `$${Number(i.total_price).toFixed(2)}`,
-          })),
-        }
-      },
-    }),
-
-    getOrderHistory: tool({
-      description: "Get all orders for a customer by their email address",
-      inputSchema: z.object({
-        customer_email: z.string().describe("Customer's email address"),
-        limit: z.number().optional().describe("Maximum orders to return"),
-      }),
-      execute: async (args) => {
-        const orders = await getCustomerOrders(args)
-        return {
-          count: orders.length,
-          orders: orders.map(({ order }) => ({
-            order_number: order.order_number,
-            status: order.status,
-            total: `$${Number(order.total).toFixed(2)}`,
-            date: new Date(order.created_at).toLocaleDateString(),
-          })),
-        }
-      },
-    }),
-  },
-
-  stopWhen: stepCountIs(15),
-})
+Important:
+- The shipping address must be supplied by the user before placing an order. Country defaults to US if not stated.
+- Only schedule a delivery reminder after an order has been placed and the user explicitly asks for a calendar reminder.`
 
 export async function POST(req: Request) {
-  const { messages } = await req.json()
+  if (!auth0) {
+    return NextResponse.json({ error: "Auth0 not configured" }, { status: 503 })
+  }
+  const session = await auth0.getSession()
+  if (!session?.user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  }
 
-  return createAgentUIStreamResponse({
-    agent: shoppingAgent,
-    uiMessages: messages,
+  const { id, messages } = (await req.json()) as {
+    id?: string
+    messages: UIMessage[]
+  }
+  setAIContext({ threadID: id ?? crypto.randomUUID() })
+
+  const mcpSession = await openMcpSession()
+  const tools: Record<string, Tool> = {
+    ...mcpSession.tools,
+    schedule_delivery_reminder: scheduleDeliveryReminderTool,
+  }
+
+  const stream = createUIMessageStream<UIMessage>({
+    originalMessages: messages,
+    execute: withInterruptions(
+      async ({ writer }: { writer: UIMessageStreamWriter<UIMessage> }) => {
+        const modelMessages = await convertToModelMessages(messages)
+        const result = streamText({
+          model: "openai/gpt-4o",
+          system: SYSTEM_PROMPT,
+          messages: modelMessages,
+          tools,
+          stopWhen: stepCountIs(15),
+        })
+        writer.merge(result.toUIMessageStream({ sendReasoning: true }))
+      },
+      { messages, tools: tools as unknown as Record<string, unknown> },
+    ),
+    onError: errorSerializer((err: unknown) => {
+      console.error("[/api/agent] error:", err)
+      return `Agent error: ${(err as Error).message}`
+    }),
+    onFinish: async () => {
+      await mcpSession.close()
+    },
   })
+
+  return createUIMessageStreamResponse({ stream })
 }

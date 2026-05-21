@@ -80,6 +80,60 @@ function generateOrderNumber(): string {
   return `ORD-${timestamp}-${random}`
 }
 
+export interface CartItemForApi {
+  product_id: string
+  product_name: string
+  product_sku: string
+  quantity: number
+  size: string | null
+  color: string | null
+  unit_price: number
+}
+
+/**
+ * Looks up product details for a list of item IDs and returns the full payload
+ * shape the Orders API expects. Validates stock as a side effect.
+ */
+export async function lookupProductsForCart(
+  items: Array<{
+    product_id: string
+    quantity: number
+    size?: string
+    color?: string
+  }>,
+): Promise<CartItemForApi[]> {
+  const supabase = await createClient()
+  const productIds = items.map((i) => i.product_id)
+  const { data: products, error } = await supabase
+    .from("products")
+    .select("id, name, sku, price, stock_quantity")
+    .in("id", productIds)
+
+  if (error) throw new Error(error.message)
+  if (!products || products.length === 0) throw new Error("No valid products found")
+
+  const productMap = new Map(products.map((p) => [p.id, p]))
+
+  return items.map((item) => {
+    const product = productMap.get(item.product_id)
+    if (!product) throw new Error(`Product ${item.product_id} not found`)
+    if (product.stock_quantity < item.quantity) {
+      throw new Error(
+        `Insufficient stock for ${product.name}. Available: ${product.stock_quantity}`,
+      )
+    }
+    return {
+      product_id: item.product_id,
+      product_name: product.name,
+      product_sku: product.sku,
+      quantity: item.quantity,
+      size: item.size ?? null,
+      color: item.color ?? null,
+      unit_price: product.price,
+    }
+  })
+}
+
 export async function createOrder(args: {
   customer_email: string
   items: Array<{

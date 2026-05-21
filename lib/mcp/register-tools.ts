@@ -4,11 +4,14 @@ import { z } from "zod"
 import { auth0Mcp } from "./auth0"
 import {
   checkStock,
-  createOrder,
-  getCustomerOrders,
-  getOrderStatus,
+  lookupProductsForCart,
   queryProducts,
 } from "./tools"
+import {
+  mcpCreateOrder,
+  mcpFindOrderByNumber,
+  mcpListOrders,
+} from "./orders-client"
 
 const queryProductsSchema = {
   category: z
@@ -159,20 +162,20 @@ export function registerTools(server: McpServer) {
     auth0Mcp.requireScopes<typeof createOrderSchema>(
       ["orders:write"],
       async (args, { authInfo }) => {
-        const tokenEmail = authInfo.extra.email
-        const customerEmail = tokenEmail || args.customer_email
-        if (!customerEmail) {
-          return errorContent(
-            new Error(
-              "No customer email available. Token did not include 'email' claim and no customer_email was supplied.",
-            ),
-          )
-        }
         try {
-          const order = await createOrder({
-            customer_email: customerEmail,
-            items: args.items,
-            shipping_address: args.shipping_address,
+          const enrichedItems = await lookupProductsForCart(args.items)
+          const order = await mcpCreateOrder(authInfo.token, {
+            items: enrichedItems,
+            shipping_address: {
+              first_name: args.shipping_address.first_name,
+              last_name: args.shipping_address.last_name,
+              address_line1: args.shipping_address.address_line1,
+              address_line2: args.shipping_address.address_line2,
+              city: args.shipping_address.city,
+              state: args.shipping_address.state,
+              postal_code: args.shipping_address.postal_code,
+              country: args.shipping_address.country ?? "US",
+            },
           })
           return jsonContent({
             success: true,
@@ -198,9 +201,12 @@ export function registerTools(server: McpServer) {
     },
     auth0Mcp.requireScopes<typeof getOrderStatusSchema>(
       ["orders:read"],
-      async (args) => {
+      async (args, { authInfo }) => {
         try {
-          const { order, items } = await getOrderStatus(args)
+          const order = await mcpFindOrderByNumber(authInfo.token, args.order_number)
+          if (!order) {
+            return errorContent(new Error(`Order ${args.order_number} not found`))
+          }
           return jsonContent({
             order_number: order.order_number,
             status: order.status,
@@ -210,7 +216,7 @@ export function registerTools(server: McpServer) {
             shipping_cost: order.shipping_cost,
             total: order.total,
             created_at: order.created_at,
-            items: items.map((i) => ({
+            items: order.order_items.map((i) => ({
               product_name: i.product_name,
               quantity: i.quantity,
               size: i.size,
@@ -238,28 +244,18 @@ export function registerTools(server: McpServer) {
     auth0Mcp.requireScopes<typeof getCustomerOrdersSchema>(
       ["orders:read"],
       async (args, { authInfo }) => {
-        const tokenEmail = authInfo.extra.email
-        const customerEmail = tokenEmail || args.customer_email
-        if (!customerEmail) {
-          return errorContent(
-            new Error(
-              "No customer email available. Token did not include 'email' claim and no customer_email was supplied.",
-            ),
-          )
-        }
         try {
-          const orders = await getCustomerOrders({
-            customer_email: customerEmail,
-            limit: args.limit,
-          })
+          const all = await mcpListOrders(authInfo.token)
+          const limit = args.limit ?? 10
+          const orders = all.slice(0, limit)
           return jsonContent({
             count: orders.length,
-            orders: orders.map(({ order, items }) => ({
-              order_number: order.order_number,
-              status: order.status,
-              total: order.total,
-              created_at: order.created_at,
-              items_count: items.length,
+            orders: orders.map((o) => ({
+              order_number: o.order_number,
+              status: o.status,
+              total: o.total,
+              created_at: o.created_at,
+              items_count: o.order_items.length,
             })),
           })
         } catch (error) {

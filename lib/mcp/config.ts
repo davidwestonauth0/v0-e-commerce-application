@@ -8,6 +8,11 @@ export const AUTH0_DOMAIN = (
 
 export const AUTH0_AUDIENCE = process.env.AUTH0_AUDIENCE || ""
 
+// Audience for the MCP API. Falls back to AUTH0_AUDIENCE for older deployments
+// that haven't been re-pointed yet, but new code should use MCP_AUDIENCE.
+export const MCP_AUDIENCE =
+  process.env.MCP_AUDIENCE || process.env.AUTH0_AUDIENCE || ""
+
 export const MCP_SERVER_URL =
   process.env.MCP_SERVER_URL ||
   process.env.AUTH0_BASE_URL ||
@@ -31,4 +36,4 @@ export const corsHeaders = {
   "Content-Type": "application/json",
 }
 
-export const isMcpAuthConfigured = Boolean(AUTH0_DOMAIN && AUTH0_AUDIENCE)
+export const isMcpAuthConfigured = Boolean(AUTH0_DOMAIN && MCP_AUDIENCE)

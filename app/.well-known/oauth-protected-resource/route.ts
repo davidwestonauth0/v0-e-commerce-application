@@ -16,7 +16,13 @@ export async function GET() {
     .withScopesSupported([...MCP_SUPPORTED_SCOPES])
     .build()
 
-  return new Response(JSON.stringify(metadata.toJSON()), {
+  const body = {
+    ...metadata.toJSON(),
+    dpop_signing_alg_values_supported: ["ES256"],
+    dpop_bound_access_tokens_required: false,
+  }
+
+  return new Response(JSON.stringify(body), {
     headers: { ...corsHeaders, "Cache-Control": "public, max-age=3600" },
   })
 }

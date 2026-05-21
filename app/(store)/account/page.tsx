@@ -1,37 +1,17 @@
 import { redirect } from "next/navigation"
 import Link from "next/link"
 import { auth0, isAuth0Configured } from "@/lib/auth0"
-import { createClient } from "@/lib/supabase/server"
+import {
+  listAuthenticationMethods,
+  type AuthenticationMethod,
+} from "@/lib/auth0-myaccount"
+import {
+  listOrdersForCurrentUser,
+  type OrderWithItems,
+} from "@/lib/api/orders-client"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import type { Order, OrderItem } from "@/lib/types"
-
-interface OrderWithItems extends Order {
-  order_items: OrderItem[]
-}
-
-async function getOrders(auth0UserId: string): Promise<OrderWithItems[]> {
-  const supabase = await createClient()
-  
-  const { data: customer } = await supabase
-    .from("customers")
-    .select("id")
-    .eq("auth0_user_id", auth0UserId)
-    .single()
-  
-  if (!customer) return []
-  
-  const { data } = await supabase
-    .from("orders")
-    .select(`
-      *,
-      order_items (*)
-    `)
-    .eq("customer_id", customer.id)
-    .order("created_at", { ascending: false })
-  
-  return (data as OrderWithItems[]) || []
-}
+import { SecuritySection } from "@/components/account/security-section"
 
 const statusColors: Record<string, string> = {
   pending: "bg-yellow-100 text-yellow-800",
@@ -70,7 +50,21 @@ export default async function AccountPage() {
     redirect("/auth/login")
   }
   
-  const orders = await getOrders(session.user.sub)
+  let orders: OrderWithItems[] = []
+  let ordersError: string | null = null
+  try {
+    orders = await listOrdersForCurrentUser()
+  } catch (err) {
+    ordersError = err instanceof Error ? err.message : "Unknown error"
+  }
+
+  let authMethods: AuthenticationMethod[] = []
+  let authMethodsError: string | null = null
+  try {
+    authMethods = await listAuthenticationMethods()
+  } catch (err) {
+    authMethodsError = err instanceof Error ? err.message : "Unknown error"
+  }
 
   return (
     <div className="container mx-auto px-4 py-8">
@@ -90,8 +84,17 @@ export default async function AccountPage() {
         <div className="space-y-8">
           <section>
             <h2 className="text-xl font-semibold mb-4">Order History</h2>
-            
-            {orders.length === 0 ? (
+
+            {ordersError ? (
+              <div className="bg-card border border-border rounded-lg p-6">
+                <p className="text-sm text-muted-foreground">
+                  We couldn&apos;t load your orders.
+                </p>
+                <p className="mt-2 text-xs text-muted-foreground font-mono break-words">
+                  {ordersError}
+                </p>
+              </div>
+            ) : orders.length === 0 ? (
               <div className="bg-card border border-border rounded-lg p-8 text-center">
                 <p className="text-muted-foreground mb-4">You haven&apos;t placed any orders yet.</p>
                 <Button asChild>
@@ -144,6 +147,8 @@ export default async function AccountPage() {
               </div>
             )}
           </section>
+
+          <SecuritySection methods={authMethods} error={authMethodsError} />
         </div>
       </div>
     </div>

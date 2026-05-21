@@ -1,9 +1,10 @@
 -- Customers table (linked to Auth0 users OR guest sessions)
 CREATE TABLE IF NOT EXISTS customers (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  auth0_id TEXT UNIQUE,
+  auth0_user_id TEXT UNIQUE,
   email TEXT,
-  name TEXT,
+  first_name TEXT,
+  last_name TEXT,
   phone TEXT,
   is_guest BOOLEAN DEFAULT false,
   guest_session_id TEXT,
@@ -19,7 +20,7 @@ CREATE POLICY "customers_service_role_all" ON customers
   FOR ALL USING (true) WITH CHECK (true);
 
 -- Create index for lookups
-CREATE INDEX IF NOT EXISTS idx_customers_auth0_id ON customers(auth0_id);
+CREATE INDEX IF NOT EXISTS idx_customers_auth0_user_id ON customers(auth0_user_id);
 CREATE INDEX IF NOT EXISTS idx_customers_email ON customers(email);
 CREATE INDEX IF NOT EXISTS idx_customers_guest_session_id ON customers(guest_session_id);
 
@@ -28,9 +29,10 @@ CREATE TABLE IF NOT EXISTS addresses (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   customer_id UUID REFERENCES customers(id) ON DELETE CASCADE,
   type TEXT DEFAULT 'shipping',
-  name TEXT NOT NULL,
-  line1 TEXT NOT NULL,
-  line2 TEXT,
+  first_name TEXT NOT NULL,
+  last_name TEXT NOT NULL,
+  address_line1 TEXT NOT NULL,
+  address_line2 TEXT,
   city TEXT NOT NULL,
   state TEXT,
   postal_code TEXT NOT NULL,

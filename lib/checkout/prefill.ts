@@ -1,0 +1,135 @@
+import type { User } from "@auth0/nextjs-auth0/types"
+
+interface OidcAddressClaim {
+  street_address?: string
+  locality?: string
+  region?: string
+  postal_code?: string
+  country?: string
+}
+
+export interface CheckoutPrefill {
+  email: string
+  first_name: string
+  last_name: string
+  address_line1: string
+  address_line2: string
+  city: string
+  state: string
+  postal_code: string
+  country: string
+  hasAddressClaim: boolean
+}
+
+const ORDERS_SCOPE = "openid profile email offline_access orders:write"
+
+function emptyPrefill(): CheckoutPrefill {
+  return {
+    email: "",
+    first_name: "",
+    last_name: "",
+    address_line1: "",
+    address_line2: "",
+    city: "",
+    state: "",
+    postal_code: "",
+    country: "US",
+    hasAddressClaim: false,
+  }
+}
+
+function splitName(name: string | undefined): { first: string; last: string } {
+  if (!name) return { first: "", last: "" }
+  const trimmed = name.trim()
+  const idx = trimmed.indexOf(" ")
+  if (idx === -1) return { first: trimmed, last: "" }
+  return { first: trimmed.slice(0, idx), last: trimmed.slice(idx + 1) }
+}
+
+export function prefillFromUser(user: User | null | undefined): CheckoutPrefill {
+  if (!user) return emptyPrefill()
+  const a = user.address as OidcAddressClaim | undefined
+  const split = splitName(user.name)
+  return {
+    email: user.email ?? "",
+    first_name: (user.given_name as string | undefined) ?? split.first,
+    last_name: (user.family_name as string | undefined) ?? split.last,
+    address_line1: a?.street_address ?? "",
+    address_line2: "",
+    city: a?.locality ?? "",
+    state: a?.region ?? "",
+    postal_code: a?.postal_code ?? "",
+    country: a?.country ?? "US",
+    hasAddressClaim: Boolean(a?.street_address && a?.locality && a?.postal_code),
+  }
+}
+
+function base64UrlEncode(str: string): string {
+  if (typeof window === "undefined") {
+    return Buffer.from(str, "utf8")
+      .toString("base64")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "")
+  }
+  let binary = ""
+  const bytes = new TextEncoder().encode(str)
+  for (const b of bytes) binary += String.fromCharCode(b)
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+}
+
+export interface CheckoutFormSnapshot {
+  email: string
+  first_name: string
+  last_name: string
+  address_line1: string
+  address_line2: string
+  city: string
+  state: string
+  postal_code: string
+  country: string
+}
+
+/**
+ * Build a /auth/login URL that triggers Auth0's signup flow with the form data
+ * carried as a custom `account_details` query parameter (base64url-encoded JSON).
+ * The Auth0 tenant is expected to have an Action / Form that consumes this
+ * parameter to prefill the signup screen.
+ */
+export function buildSignupUrl(form: CheckoutFormSnapshot): string {
+  const accountDetails = base64UrlEncode(
+    JSON.stringify({
+      first_name: form.first_name,
+      last_name: form.last_name,
+      address_line1: form.address_line1,
+      address_line2: form.address_line2 || undefined,
+      city: form.city,
+      state: form.state,
+      postal_code: form.postal_code,
+      country: form.country,
+    }),
+  )
+  const params = new URLSearchParams({
+    screen_hint: "signup",
+    scope: ORDERS_SCOPE,
+    account_details: accountDetails,
+    returnTo: "/checkout",
+  })
+  if (form.email) {
+    params.set("login_hint", form.email)
+  }
+  return `/auth/login?${params.toString()}`
+}
+
+/**
+ * Build a /auth/login URL that triggers Auth0's progressive-profile / consent
+ * flow to acquire the `orders:write` scope (and any missing address claim).
+ * The user keeps their existing session; Auth0 prompts for the missing data.
+ */
+export function buildScopeUpgradeUrl(returnTo: string = "/checkout"): string {
+  const params = new URLSearchParams({
+    scope: ORDERS_SCOPE,
+    returnTo,
+  })
+  return `/auth/login?${params.toString()}`
+}

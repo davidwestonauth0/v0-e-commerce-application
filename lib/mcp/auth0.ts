@@ -5,7 +5,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js"
 import type { z, ZodRawShape, ZodTypeAny } from "zod"
 
-import { AUTH0_AUDIENCE, AUTH0_DOMAIN, isMcpAuthConfigured } from "./config"
+import { AUTH0_DOMAIN, MCP_AUDIENCE, isMcpAuthConfigured } from "./config"
 
 export interface McpAuth extends AuthInfo {
   extra: {
@@ -29,7 +29,7 @@ function getApiClient(): ApiClient {
     )
   }
   if (!apiClient) {
-    apiClient = new ApiClient({ domain: AUTH0_DOMAIN, audience: AUTH0_AUDIENCE })
+    apiClient = new ApiClient({ domain: AUTH0_DOMAIN, audience: MCP_AUDIENCE })
   }
   return apiClient
 }

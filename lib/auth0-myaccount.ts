@@ -1,7 +1,22 @@
 import "server-only"
-import { DPoP, protectedResourceRequest, isDPoPNonceError } from "oauth4webapi"
+import {
+  DPoP,
+  protectedResourceRequest,
+  isDPoPNonceError,
+  WWWAuthenticateChallengeError,
+} from "oauth4webapi"
 import { auth0, getDomain } from "@/lib/auth0"
 import { getWebDpopKeyPair } from "@/lib/dpop"
+
+function describeChallenge(err: WWWAuthenticateChallengeError): string {
+  const parts = err.cause.map((c) => {
+    const params = Object.entries(c.parameters)
+      .map(([k, v]) => `${k}=${JSON.stringify(v)}`)
+      .join(", ")
+    return params ? `${c.scheme} (${params})` : c.scheme
+  })
+  return parts.join("; ")
+}
 
 export interface AuthenticationMethod {
   id: string
@@ -97,6 +112,12 @@ async function callMyAccountApi(
     // handle has now learned the nonce — retry once.
     if (isDPoPNonceError(err)) {
       return await send()
+    }
+    if (err instanceof WWWAuthenticateChallengeError) {
+      throw new MyAccountApiError(
+        `My Account API rejected the token: ${describeChallenge(err)}`,
+        err.response.status,
+      )
     }
     throw err
   }

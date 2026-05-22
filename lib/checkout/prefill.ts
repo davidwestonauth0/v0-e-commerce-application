@@ -8,6 +8,31 @@ interface OidcAddressClaim {
   country?: string
 }
 
+interface CustomAddressClaim {
+  street?: string
+  city?: string
+  county?: string
+  postcode?: string
+  country?: string
+}
+
+type AddressClaim = OidcAddressClaim & CustomAddressClaim
+
+function parseAddressClaim(raw: unknown): AddressClaim | undefined {
+  if (!raw) return undefined
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      if (parsed && typeof parsed === "object") return parsed as AddressClaim
+    } catch {
+      return undefined
+    }
+    return undefined
+  }
+  if (typeof raw === "object") return raw as AddressClaim
+  return undefined
+}
+
 export interface CheckoutPrefill {
   email: string
   first_name: string
@@ -53,19 +78,23 @@ function splitName(name: string | undefined): { first: string; last: string } {
 
 export function prefillFromUser(user: User | null | undefined): CheckoutPrefill {
   if (!user) return emptyPrefill()
-  const a = user.address as OidcAddressClaim | undefined
+  const a = parseAddressClaim(user.address)
   const split = splitName(user.name)
+  const street = a?.street_address ?? a?.street ?? ""
+  const city = a?.locality ?? a?.city ?? ""
+  const state = a?.region ?? a?.county ?? ""
+  const postal = a?.postal_code ?? a?.postcode ?? ""
   return {
     email: user.email ?? "",
     first_name: (user.given_name as string | undefined) ?? split.first,
     last_name: (user.family_name as string | undefined) ?? split.last,
-    address_line1: a?.street_address ?? "",
+    address_line1: street,
     address_line2: "",
-    city: a?.locality ?? "",
-    state: a?.region ?? "",
-    postal_code: a?.postal_code ?? "",
+    city,
+    state,
+    postal_code: postal,
     country: a?.country ?? "GB",
-    hasAddressClaim: Boolean(a?.street_address && a?.locality && a?.postal_code),
+    hasAddressClaim: Boolean(street && city && postal),
   }
 }
 

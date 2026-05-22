@@ -59,15 +59,30 @@ const SCOPES = [
   "delete:me:authentication_methods",
 ].join(" ")
 
+// The My Account API is registered against the tenant's canonical domain
+// (e.g. https://your-tenant.eu.auth0.com/me/) even when the app uses a custom
+// domain for sign-in. Honour an explicit override; otherwise fall back to the
+// issuer domain.
 function getAudience(): string {
+  const override = process.env.AUTH0_MY_ACCOUNT_AUDIENCE
+  if (override) return override
   const domain = getDomain()
   if (!domain) throw new MyAccountApiError("Auth0 domain is not configured")
   return `https://${domain}/me/`
 }
 
 function getBaseUrl(): string {
-  const domain = getDomain()
-  return `https://${domain}/me/v1`
+  const override = process.env.AUTH0_MY_ACCOUNT_BASE_URL
+  if (override) return override.replace(/\/$/, "")
+  // Default the base URL to whatever audience host is in use, so the request
+  // host matches the resource server identifier the token was minted for.
+  try {
+    const aud = new URL(getAudience())
+    return `${aud.origin}/me/v1`
+  } catch {
+    const domain = getDomain()
+    return `https://${domain}/me/v1`
+  }
 }
 
 async function getMyAccountToken(): Promise<string> {

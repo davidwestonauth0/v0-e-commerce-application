@@ -18,6 +18,21 @@ function describeChallenge(err: WWWAuthenticateChallengeError): string {
   return parts.join("; ")
 }
 
+function decodeJwtClaims(token: string): Record<string, unknown> | null {
+  const parts = token.split(".")
+  if (parts.length !== 3) return null
+  try {
+    const padded = parts[1] + "===".slice((parts[1].length + 3) % 4)
+    const json = Buffer.from(
+      padded.replace(/-/g, "+").replace(/_/g, "/"),
+      "base64",
+    ).toString("utf8")
+    return JSON.parse(json) as Record<string, unknown>
+  } catch {
+    return null
+  }
+}
+
 export interface AuthenticationMethod {
   id: string
   type: string
@@ -114,6 +129,22 @@ async function callMyAccountApi(
       return await send()
     }
     if (err instanceof WWWAuthenticateChallengeError) {
+      const claims = decodeJwtClaims(accessToken)
+      const expectedAud = getAudience()
+      const expectedJkt = keyPair.publicJwk
+        ? await (await import("jose")).calculateJwkThumbprint(keyPair.publicJwk)
+        : null
+      const cnf = (claims?.cnf as { jkt?: string } | undefined) ?? undefined
+      console.error("[my-account] token rejected", {
+        challenge: describeChallenge(err),
+        aud: claims?.aud,
+        expectedAud,
+        scope: claims?.scope,
+        cnfJkt: cnf?.jkt ?? null,
+        expectedJkt,
+        iss: claims?.iss,
+        exp: claims?.exp,
+      })
       throw new MyAccountApiError(
         `My Account API rejected the token: ${describeChallenge(err)}`,
         err.response.status,

@@ -9,6 +9,7 @@ import {
   type UIMessage,
   type UIMessageStreamWriter,
 } from "ai"
+import { openai } from "@ai-sdk/openai"
 import { setAIContext } from "@auth0/ai-vercel"
 import { errorSerializer, withInterruptions } from "@auth0/ai-vercel/interrupts"
 
@@ -56,7 +57,7 @@ export async function POST(req: Request) {
       async ({ writer }: { writer: UIMessageStreamWriter<UIMessage> }) => {
         const modelMessages = await convertToModelMessages(messages)
         const result = streamText({
-          model: "openai/gpt-4o",
+          model: openai("gpt-4o"),
           system: SYSTEM_PROMPT,
           messages: modelMessages,
           tools,

@@ -60,8 +60,11 @@ export async function openMcpSession(): Promise<McpSessionTools> {
       htu: targetUrl,
       accessToken,
     })
+    // mcp-handler's withMcpAuth only extracts tokens from a `Bearer` scheme,
+    // so even though the access token is DPoP-bound we send it as Bearer.
+    // The DPoP proof is still attached for any downstream consumer that wants it.
     const headers = new Headers(init?.headers ?? {})
-    headers.set("Authorization", `DPoP ${accessToken}`)
+    headers.set("Authorization", `Bearer ${accessToken}`)
     headers.set("DPoP", dpop)
     return fetch(info, { ...init, headers })
   }

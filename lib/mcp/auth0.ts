@@ -38,17 +38,6 @@ export async function verify(token: string): Promise<McpAuth> {
   try {
     const decoded = await getApiClient().verifyAccessToken({ accessToken: token })
 
-    // TEMPORARY: log token claims to diagnose missing-scope issue. Remove once fixed.
-    console.log("[mcp-auth] decoded token claims", {
-      aud: decoded.aud,
-      scope: decoded.scope,
-      azp: (decoded as { azp?: unknown }).azp,
-      client_id: (decoded as { client_id?: unknown }).client_id,
-      sub: decoded.sub,
-      iss: decoded.iss,
-      permissions: (decoded as { permissions?: unknown }).permissions,
-    })
-
     if (!isNonEmptyString(decoded.sub)) {
       throw new InvalidTokenError("Token is missing 'sub' claim")
     }

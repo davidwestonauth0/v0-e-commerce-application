@@ -66,12 +66,17 @@ async function exchangeUserTokenForOrders(userMcpToken: string): Promise<Exchang
   const tokenUrl = `https://${AUTH0_DOMAIN}/oauth/token`
   const dpop = await signDpopProof({ keyPair, htm: "POST", htu: tokenUrl })
 
+  // Auth0 will only put scopes into the exchanged token if we explicitly ask
+  // for them. Without `scope` here, the Orders API responds with
+  // "Missing required scope: orders:read". The user's MCP token has both
+  // orders:* scopes, so requesting them is permitted by the token-exchange policy.
   const params = new URLSearchParams({
     grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
     subject_token: userMcpToken,
     subject_token_type: "urn:ietf:params:oauth:token-type:access_token",
     requested_token_type: "urn:ietf:params:oauth:token-type:access_token",
     audience: ORDERS_AUDIENCE,
+    scope: "orders:read orders:write",
     client_id: clientId,
     client_secret: clientSecret,
   })

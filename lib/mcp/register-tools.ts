@@ -80,6 +80,14 @@ function jsonContent(value: unknown) {
 }
 
 function errorContent(error: unknown) {
+  // TEMPORARY: log every tool error to Vercel so we can see the real failure
+  // instead of relying on Claude's interpretation of the message. Remove once
+  // the orders flow is healthy.
+  console.error("[mcp-tool] tool returned error", {
+    message: error instanceof Error ? error.message : String(error),
+    name: error instanceof Error ? error.name : undefined,
+    stack: error instanceof Error ? error.stack : undefined,
+  })
   return {
     content: [
       {

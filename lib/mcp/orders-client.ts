@@ -89,12 +89,23 @@ async function exchangeUserTokenForOrders(userMcpToken: string): Promise<Exchang
 
   if (!res.ok) {
     let detail = `${res.status} ${res.statusText}`
+    let rawBody: unknown
     try {
-      const body = (await res.json()) as { error?: string; error_description?: string }
+      rawBody = await res.json()
+      const body = rawBody as { error?: string; error_description?: string }
       detail = body.error_description || body.error || detail
     } catch {
       /* ignore */
     }
+    // TEMPORARY: log full token exchange failure detail to Vercel.
+    console.error("[mcp-orders] token exchange failed", {
+      status: res.status,
+      statusText: res.statusText,
+      audience: ORDERS_AUDIENCE,
+      clientId,
+      tokenUrl,
+      body: rawBody,
+    })
     throw new OrdersTokenExchangeError(
       `Token exchange failed: ${detail}`,
       res.status,
@@ -102,6 +113,13 @@ async function exchangeUserTokenForOrders(userMcpToken: string): Promise<Exchang
   }
 
   const body = (await res.json()) as TokenEndpointResponse
+  // TEMPORARY: log successful exchange response (without the token itself).
+  console.log("[mcp-orders] token exchange ok", {
+    expires_in: body.expires_in,
+    scope: body.scope,
+    token_type: body.token_type,
+    issued_token_type: body.issued_token_type,
+  })
   const exchanged: ExchangedToken = {
     accessToken: body.access_token,
     expiresAt: Date.now() + body.expires_in * 1000,
@@ -203,6 +221,18 @@ export async function callOrdersApi<T>(
     accessToken,
   })
 
+  // TEMPORARY: log the user MCP token + exchanged Orders token + DPoP proof
+  // so we can decode and inspect aud/scope/cnf claims when /api/orders rejects.
+  // REMOVE before this is anywhere near a real environment — access tokens are
+  // bearer credentials.
+  console.log("[mcp-orders] outgoing /api/orders request", {
+    method: call.method,
+    url,
+    userMcpToken,
+    ordersAccessToken: accessToken,
+    dpopProof: dpop,
+  })
+
   const headers: Record<string, string> = {
     Authorization: `DPoP ${accessToken}`,
     DPoP: dpop,
@@ -222,12 +252,29 @@ export async function callOrdersApi<T>(
   })
   if (!res.ok) {
     let detail = `${res.status} ${res.statusText}`
+    let rawBody: unknown
+    let rawText: string | undefined
     try {
-      const errBody = (await res.json()) as { error?: string; error_description?: string }
-      detail = errBody.error_description || errBody.error || detail
+      rawText = await res.text()
+      try {
+        rawBody = JSON.parse(rawText)
+        const errBody = rawBody as { error?: string; error_description?: string }
+        detail = errBody.error_description || errBody.error || detail
+      } catch {
+        rawBody = rawText
+      }
     } catch {
       /* ignore */
     }
+    // TEMPORARY: log full Orders API failure detail to Vercel.
+    console.error("[mcp-orders] orders API call failed", {
+      status: res.status,
+      statusText: res.statusText,
+      method: call.method,
+      url,
+      wwwAuthenticate: res.headers.get("www-authenticate"),
+      body: rawBody,
+    })
     throw new Error(`Orders API call failed: ${detail}`)
   }
   return (await res.json()) as T

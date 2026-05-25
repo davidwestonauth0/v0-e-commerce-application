@@ -26,8 +26,16 @@ const handler = createMcpHandler(
 
 const authHandler = withMcpAuth(
   handler,
-  async (_req, token) => {
+  async (req, token) => {
     if (!token) return undefined
+    const dpopProof = req.headers.get("DPoP")
+    if (dpopProof) {
+      return auth0Mcp.verify(token, {
+        proof: dpopProof,
+        httpMethod: req.method,
+        httpUrl: req.url,
+      })
+    }
     return auth0Mcp.verify(token)
   },
   {

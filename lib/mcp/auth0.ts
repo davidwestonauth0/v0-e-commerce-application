@@ -34,9 +34,26 @@ function getApiClient(): ApiClient {
   return apiClient
 }
 
-export async function verify(token: string): Promise<McpAuth> {
+export interface DpopVerifyContext {
+  proof: string
+  httpMethod: string
+  httpUrl: string
+}
+
+export async function verify(
+  token: string,
+  dpop?: DpopVerifyContext,
+): Promise<McpAuth> {
   try {
-    const decoded = await getApiClient().verifyAccessToken({ accessToken: token })
+    const decoded = dpop
+      ? await getApiClient().verifyAccessToken({
+          accessToken: token,
+          scheme: "dpop",
+          dpopProof: dpop.proof,
+          httpMethod: dpop.httpMethod,
+          httpUrl: dpop.httpUrl,
+        })
+      : await getApiClient().verifyAccessToken({ accessToken: token })
 
     if (!isNonEmptyString(decoded.sub)) {
       throw new InvalidTokenError("Token is missing 'sub' claim")

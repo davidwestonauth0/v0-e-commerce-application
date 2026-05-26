@@ -18,6 +18,8 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
 import type { AuthenticationMethod } from "@/lib/auth0-myaccount"
+import { TotpEnrollmentDialog } from "@/components/account/totp-enrollment-dialog"
+import { PasskeyEnrollmentButton } from "@/components/account/passkey-enrollment-button"
 
 interface SecuritySectionProps {
   methods: AuthenticationMethod[]
@@ -70,9 +72,17 @@ export function SecuritySection({ methods, error }: SecuritySectionProps) {
 
   return (
     <section>
-      <div className="flex items-center gap-2 mb-4">
-        <Shield className="h-5 w-5 text-muted-foreground" />
-        <h2 className="text-xl font-semibold">Security</h2>
+      <div className="flex items-center justify-between gap-4 mb-4 flex-wrap">
+        <div className="flex items-center gap-2">
+          <Shield className="h-5 w-5 text-muted-foreground" />
+          <h2 className="text-xl font-semibold">Security</h2>
+        </div>
+        {!error && (
+          <div className="flex items-center gap-2">
+            <PasskeyEnrollmentButton />
+            <TotpEnrollmentDialog />
+          </div>
+        )}
       </div>
 
       {error ? (
@@ -88,6 +98,9 @@ export function SecuritySection({ methods, error }: SecuritySectionProps) {
         <div className="bg-card border border-border rounded-lg p-8 text-center">
           <p className="text-muted-foreground">
             You don&apos;t have any additional authentication methods enrolled yet.
+          </p>
+          <p className="text-sm text-muted-foreground mt-2">
+            Use the buttons above to add a passkey or authenticator app.
           </p>
         </div>
       ) : (

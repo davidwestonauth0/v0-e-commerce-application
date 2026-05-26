@@ -3,8 +3,12 @@ import { auth0 } from "@/lib/auth0"
 import {
   listAuthenticationMethods,
   deleteAuthenticationMethod,
+  enrollAuthenticationMethod,
   MyAccountApiError,
+  type EnrollmentType,
 } from "@/lib/auth0-myaccount"
+
+const ALLOWED_TYPES: EnrollmentType[] = ["totp", "passkey"]
 
 async function requireSession() {
   if (!auth0) {
@@ -24,6 +28,35 @@ export async function GET() {
   try {
     const methods = await listAuthenticationMethods()
     return NextResponse.json({ data: methods })
+  } catch (err) {
+    const status = err instanceof MyAccountApiError && err.status ? err.status : 500
+    const message = err instanceof Error ? err.message : "Unknown error"
+    return NextResponse.json({ error: message }, { status })
+  }
+}
+
+export async function POST(request: NextRequest) {
+  const { error } = await requireSession()
+  if (error) return error
+
+  let body: { type?: string; name?: string }
+  try {
+    body = (await request.json()) as { type?: string; name?: string }
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 })
+  }
+
+  const type = body.type as EnrollmentType | undefined
+  if (!type || !ALLOWED_TYPES.includes(type)) {
+    return NextResponse.json(
+      { error: `type must be one of: ${ALLOWED_TYPES.join(", ")}` },
+      { status: 400 },
+    )
+  }
+
+  try {
+    const data = await enrollAuthenticationMethod({ type, name: body.name })
+    return NextResponse.json({ data })
   } catch (err) {
     const status = err instanceof MyAccountApiError && err.status ? err.status : 500
     const message = err instanceof Error ? err.message : "Unknown error"

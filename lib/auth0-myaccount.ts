@@ -56,6 +56,8 @@ export class MyAccountApiError extends Error {
 
 const SCOPES = [
   "read:me:authentication_methods",
+  "create:me:authentication_methods",
+  "update:me:authentication_methods",
   "delete:me:authentication_methods",
 ].join(" ")
 
@@ -169,9 +171,31 @@ async function callMyAccountApi(
   }
 }
 
+// Auth0 returns this when a social-only user has no enrolled factors and no
+// linked database identity. Treat as an empty list rather than an error.
+const NO_AUTHENTICATORS_ERROR = "https://auth0.com/api-errors/A0E-400-0001"
+
+async function readErrorBody(res: Response): Promise<{
+  type?: string
+  title?: string
+  detail?: string
+}> {
+  try {
+    return (await res.clone().json()) as { type?: string; title?: string; detail?: string }
+  } catch {
+    return {}
+  }
+}
+
 export async function listAuthenticationMethods(): Promise<AuthenticationMethod[]> {
   const res = await callMyAccountApi("/authentication-methods")
   if (!res.ok) {
+    if (res.status === 400) {
+      const body = await readErrorBody(res)
+      if (body.type === NO_AUTHENTICATORS_ERROR) {
+        return []
+      }
+    }
     throw new MyAccountApiError(
       `Failed to list authentication methods: ${res.status} ${res.statusText}`,
       res.status,
@@ -191,6 +215,59 @@ export async function deleteAuthenticationMethod(id: string): Promise<void> {
   if (!res.ok && res.status !== 204) {
     throw new MyAccountApiError(
       `Failed to delete authentication method: ${res.status} ${res.statusText}`,
+      res.status,
+    )
+  }
+}
+
+export type EnrollmentType = "totp" | "passkey"
+
+export interface EnrollResponse {
+  id: string
+  type: string
+  // TOTP-specific
+  barcode_uri?: string
+  secret?: string
+  // Passkey-specific (WebAuthn registration options)
+  authn_params_public_key?: unknown
+  // Some Auth0 tenants nest WebAuthn options under a different key
+  auth_session?: string
+  [key: string]: unknown
+}
+
+export type VerifyBody =
+  | { otp_code: string }
+  | { auth_session?: string; authn_response: unknown }
+
+export async function enrollAuthenticationMethod(
+  input: { type: EnrollmentType; name?: string },
+): Promise<EnrollResponse> {
+  const res = await callMyAccountApi("/authentication-methods", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+  if (!res.ok) {
+    const body = await readErrorBody(res)
+    throw new MyAccountApiError(
+      `Failed to enroll authentication method: ${body.detail || res.statusText}`,
+      res.status,
+    )
+  }
+  return (await res.json()) as EnrollResponse
+}
+
+export async function verifyAuthenticationMethod(
+  id: string,
+  body: VerifyBody,
+): Promise<void> {
+  const res = await callMyAccountApi(
+    `/authentication-methods/${encodeURIComponent(id)}/verify`,
+    { method: "POST", body: JSON.stringify(body) },
+  )
+  if (!res.ok && res.status !== 204) {
+    const errBody = await readErrorBody(res)
+    throw new MyAccountApiError(
+      `Failed to verify authentication method: ${errBody.detail || res.statusText}`,
       res.status,
     )
   }

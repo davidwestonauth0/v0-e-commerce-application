@@ -236,7 +236,7 @@ export interface EnrollResponse {
 }
 
 export type VerifyBody =
-  | { otp_code: string }
+  | { auth_session?: string; otp_code: string }
   | { auth_session?: string; authn_response: unknown }
 
 export async function enrollAuthenticationMethod(
@@ -266,6 +266,13 @@ export async function verifyAuthenticationMethod(
   )
   if (!res.ok && res.status !== 204) {
     const errBody = await readErrorBody(res)
+    console.error("[my-account] verify failed", {
+      id,
+      status: res.status,
+      statusText: res.statusText,
+      bodyKeys: Object.keys(body),
+      errorBody: errBody,
+    })
     throw new MyAccountApiError(
       `Failed to verify authentication method: ${errBody.detail || res.statusText}`,
       res.status,

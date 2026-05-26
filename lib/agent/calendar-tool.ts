@@ -33,7 +33,23 @@ export const scheduleDeliveryReminderTool = withCalendar(
         .describe("Optional event description with order details."),
     }),
     execute: async ({ order_number, delivery_date, summary, description }) => {
-      const accessToken = await getGoogleAccessToken()
+      console.log("[calendar-tool] execute called", { order_number, delivery_date })
+      let accessToken: string
+      try {
+        accessToken = await getGoogleAccessToken()
+        console.log("[calendar-tool] got google access token", {
+          tokenLength: accessToken?.length,
+        })
+      } catch (err) {
+        console.log("[calendar-tool] getGoogleAccessToken threw", {
+          name: (err as Error)?.name,
+          message: (err as Error)?.message,
+          isInterrupt: typeof err === "object" && err !== null && "name" in err
+            ? String((err as { name: string }).name).includes("Interrupt")
+            : false,
+        })
+        throw err
+      }
       const eventSummary = summary || `Order ${order_number} delivery`
 
       const body = {

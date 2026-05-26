@@ -29,6 +29,7 @@ interface EnrollResponse {
   type: string
   barcode_uri?: string
   secret?: string
+  auth_session?: string
 }
 
 export function TotpEnrollmentDialog() {
@@ -82,7 +83,10 @@ export function TotpEnrollmentDialog() {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ otp_code: otpCode }),
+          body: JSON.stringify({
+            otp_code: otpCode,
+            ...(enrollment.auth_session ? { auth_session: enrollment.auth_session } : {}),
+          }),
         },
       )
       if (!res.ok && res.status !== 204) {

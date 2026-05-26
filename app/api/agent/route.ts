@@ -50,6 +50,7 @@ export async function POST(req: Request) {
     ...mcpSession.tools,
     schedule_delivery_reminder: scheduleDeliveryReminderTool,
   }
+  console.log("[/api/agent] tools available to model:", Object.keys(tools))
 
   const stream = createUIMessageStream<UIMessage>({
     originalMessages: messages,

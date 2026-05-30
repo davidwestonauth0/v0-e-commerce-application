@@ -81,10 +81,10 @@ export default async function AccountPage() {
             {/* Plain <a> — /auth/login and /auth/logout are handled by Auth0
                 middleware and return a redirect; Next.js <Link> would soft-fetch
                 the RSC payload and the redirect would be swallowed. The
-                `prompt=manage` parameter is forwarded to /authorize and picked
-                up by an Auth0 Form on the tenant side. */}
+                `prompt_profile=manage` parameter is forwarded to /authorize and
+                picked up by an Auth0 Form on the tenant side. */}
             <Button asChild variant="outline">
-              <a href="/auth/login?prompt=manage&returnTo=/account">
+              <a href="/auth/login?prompt_profile=manage&returnTo=/account">
                 Manage my account
               </a>
             </Button>

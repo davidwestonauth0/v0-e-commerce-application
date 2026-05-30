@@ -77,12 +77,21 @@ export default async function AccountPage() {
               Welcome back, {session.user.name || session.user.email}
             </p>
           </div>
-          <Button asChild variant="outline">
-            {/* Plain <a> — /auth/logout is handled by Auth0 middleware and
-                returns a redirect; Next.js <Link> would soft-fetch the RSC
-                payload and the redirect would be swallowed. */}
-            <a href="/auth/logout">Sign Out</a>
-          </Button>
+          <div className="flex items-center gap-2">
+            {/* Plain <a> — /auth/login and /auth/logout are handled by Auth0
+                middleware and return a redirect; Next.js <Link> would soft-fetch
+                the RSC payload and the redirect would be swallowed. The
+                `prompt=manage` parameter is forwarded to /authorize and picked
+                up by an Auth0 Form on the tenant side. */}
+            <Button asChild variant="outline">
+              <a href="/auth/login?prompt=manage&returnTo=/account">
+                Manage my account
+              </a>
+            </Button>
+            <Button asChild variant="outline">
+              <a href="/auth/logout">Sign Out</a>
+            </Button>
+          </div>
         </div>
 
         <div className="space-y-8">

@@ -4,7 +4,12 @@ import { useState } from "react"
 import { useChat } from "@ai-sdk/react"
 import { DefaultChatTransport } from "ai"
 import { useInterruptions } from "@auth0/ai-vercel/react"
-import { TokenVaultInterrupt } from "@auth0/ai/interrupts"
+import {
+  TokenVaultInterrupt,
+  AuthorizationPendingInterrupt,
+  AccessDeniedInterrupt,
+  AuthorizationRequestExpiredInterrupt,
+} from "@auth0/ai/interrupts"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent } from "@/components/ui/card"
@@ -20,6 +25,9 @@ import {
   Search,
   ShoppingCart,
   Calendar as CalendarIcon,
+  Mail,
+  XCircle,
+  Clock,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { TokenVaultConsent } from "@/components/auth0-ai/TokenVault"
@@ -37,6 +45,7 @@ const TOOL_LABELS: Record<string, string> = {
   query_products: "Searching products",
   check_stock: "Checking stock",
   create_order: "Placing order",
+  create_order_high_value: "Requesting purchase approval",
   get_order_status: "Checking order",
   get_customer_orders: "Getting order history",
   schedule_delivery_reminder: "Scheduling reminder",
@@ -196,6 +205,12 @@ export default function AgentPage() {
 
   const interruptIsTokenVault =
     toolInterrupt && TokenVaultInterrupt.isInterrupt(toolInterrupt)
+  const interruptIsCIBAPending =
+    toolInterrupt && AuthorizationPendingInterrupt.isInterrupt(toolInterrupt)
+  const interruptIsCIBADenied =
+    toolInterrupt &&
+    (AccessDeniedInterrupt.isInterrupt(toolInterrupt) ||
+      AuthorizationRequestExpiredInterrupt.isInterrupt(toolInterrupt))
 
   return (
     <div className="container mx-auto px-4 py-8 max-w-4xl">
@@ -291,6 +306,49 @@ export default function AgentPage() {
                       action: { label: "Connect" },
                     }}
                   />
+                )}
+
+                {interruptIsCIBAPending && (
+                  <div className="flex gap-3 justify-start">
+                    <div className="flex-shrink-0 w-8 h-8 rounded-full bg-accent/10 flex items-center justify-center">
+                      <Bot className="h-4 w-4 text-accent" />
+                    </div>
+                    <div className="bg-muted rounded-2xl px-4 py-4 max-w-[80%]">
+                      <div className="flex items-center gap-2 font-medium text-sm mb-2">
+                        <Mail className="h-4 w-4" />
+                        Purchase approval required
+                      </div>
+                      <p className="text-sm text-muted-foreground mb-3">
+                        An approval email has been sent to your account. Once you&apos;ve
+                        approved the purchase, click the button below to continue.
+                      </p>
+                      <Button
+                        size="sm"
+                        onClick={() => toolInterrupt!.resume()}
+                      >
+                        <Clock className="h-4 w-4 mr-2" />
+                        I approved it — continue
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {interruptIsCIBADenied && (
+                  <div className="flex gap-3 justify-start">
+                    <div className="flex-shrink-0 w-8 h-8 rounded-full bg-accent/10 flex items-center justify-center">
+                      <Bot className="h-4 w-4 text-accent" />
+                    </div>
+                    <div className="bg-muted rounded-2xl px-4 py-4 max-w-[80%]">
+                      <div className="flex items-center gap-2 font-medium text-sm text-destructive">
+                        <XCircle className="h-4 w-4" />
+                        Purchase declined or expired
+                      </div>
+                      <p className="text-sm text-muted-foreground mt-1">
+                        The approval request was denied or timed out. Let me know if
+                        you&apos;d like to try again.
+                      </p>
+                    </div>
+                  </div>
                 )}
 
                 {isLoading && messages[messages.length - 1]?.role === "user" && (

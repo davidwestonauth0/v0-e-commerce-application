@@ -18,6 +18,10 @@ import {
   startPasskeyRegistration,
   completePasskeyRegistration,
 } from "./signup"
+import { startCibaRequest, pollCibaRequest } from "./ciba"
+import { storePendingOrder, getPendingOrder, clearPendingOrder } from "./pending-orders"
+
+const ORDER_APPROVAL_THRESHOLD = Number(process.env.ORDER_APPROVAL_THRESHOLD ?? "500")
 
 const queryProductsSchema = {
   category: z
@@ -170,6 +174,52 @@ export function registerTools(server: McpServer) {
       async (args, { authInfo }) => {
         try {
           const enrichedItems = await lookupProductsForCart(args.items)
+
+          const estimatedTotal = enrichedItems.reduce(
+            (sum, item) => sum + item.unit_price * item.quantity,
+            0,
+          )
+
+          if (estimatedTotal > ORDER_APPROVAL_THRESHOLD) {
+            const itemCount = enrichedItems.reduce((n, i) => n + i.quantity, 0)
+            const ciba = await startCibaRequest({
+              userSub: authInfo.extra.sub,
+              total: estimatedTotal,
+              itemCount,
+            })
+
+            storePendingOrder(ciba.auth_req_id, {
+              userSub: authInfo.extra.sub,
+              orderInput: {
+                items: enrichedItems,
+                shipping_address: {
+                  first_name: args.shipping_address.first_name,
+                  last_name: args.shipping_address.last_name,
+                  address_line1: args.shipping_address.address_line1,
+                  address_line2: args.shipping_address.address_line2,
+                  city: args.shipping_address.city,
+                  state: args.shipping_address.state,
+                  postal_code: args.shipping_address.postal_code,
+                  country: args.shipping_address.country ?? "GB",
+                },
+              },
+              total: estimatedTotal,
+              expiresAt: Date.now() + ciba.expires_in * 1000,
+            })
+
+            return jsonContent({
+              requires_approval: true,
+              auth_req_id: ciba.auth_req_id,
+              expires_in: ciba.expires_in,
+              estimated_total: estimatedTotal,
+              message:
+                `Order total £${estimatedTotal.toFixed(2)} exceeds the approval limit. ` +
+                `An approval email has been sent to the account holder. ` +
+                `Ask them to approve it, then call confirm_approved_order with ` +
+                `auth_req_id "${ciba.auth_req_id}".`,
+            })
+          }
+
           const order = await mcpCreateOrder(authInfo.token, {
             items: enrichedItems,
             shipping_address: {
@@ -189,6 +239,78 @@ export function registerTools(server: McpServer) {
             status: order.status,
             total: order.total,
             message: `Order ${order.order_number} created successfully.`,
+          })
+        } catch (error) {
+          return errorContent(error)
+        }
+      },
+    ),
+  )
+
+  const confirmOrderSchema = {
+    auth_req_id: z
+      .string()
+      .describe("The auth_req_id returned by create_order when approval was required."),
+  } as const
+
+  server.registerTool(
+    "confirm_approved_order",
+    {
+      title: "Confirm Approved Order",
+      description:
+        "Checks whether a high-value purchase has been approved by the account holder " +
+        "via email, then places the order if so. Call this after create_order returns " +
+        "requires_approval: true, once the user tells you they have approved the request.",
+      inputSchema: confirmOrderSchema,
+      annotations: { readOnlyHint: false },
+    },
+    auth0Mcp.requireScopes<typeof confirmOrderSchema>(
+      ["orders:write"],
+      async (args, { authInfo }) => {
+        try {
+          const pending = getPendingOrder(args.auth_req_id)
+          if (!pending) {
+            return errorContent(
+              new Error(
+                "No pending order found for this auth_req_id — it may have expired. " +
+                  "Please start over with create_order.",
+              ),
+            )
+          }
+
+          if (pending.userSub !== authInfo.extra.sub) {
+            return errorContent(new Error("This order belongs to a different user."))
+          }
+
+          const poll = await pollCibaRequest(args.auth_req_id)
+
+          if (poll.status === "pending") {
+            return jsonContent({
+              status: "pending",
+              message:
+                "Approval is still pending — the account holder has not yet responded " +
+                "to the email. Try again after they confirm.",
+            })
+          }
+
+          if (poll.status === "denied") {
+            clearPendingOrder(args.auth_req_id)
+            return jsonContent({
+              status: "denied",
+              message: `Purchase was declined: ${poll.reason}`,
+            })
+          }
+
+          // Approved — place the order using the caller's fresh MCP token.
+          clearPendingOrder(args.auth_req_id)
+          const order = await mcpCreateOrder(authInfo.token, pending.orderInput)
+          return jsonContent({
+            success: true,
+            status: "approved",
+            order_number: order.order_number,
+            order_status: order.status,
+            total: order.total,
+            message: `Purchase approved. Order ${order.order_number} placed successfully.`,
           })
         } catch (error) {
           return errorContent(error)

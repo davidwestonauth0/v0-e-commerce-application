@@ -8,12 +8,6 @@ import {
   MyAccountApiError,
 } from "@/lib/auth0-myaccount"
 
-const APP_BASE_URL =
-  process.env.APP_BASE_URL ||
-  (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "http://localhost:3000")
-
-const CALLBACK_URI = `${APP_BASE_URL}/api/account/connected-accounts/callback`
-
 async function requireSession() {
   if (!auth0) {
     return { error: NextResponse.json({ error: "Auth0 not configured" }, { status: 503 }) }
@@ -61,19 +55,23 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "connection is required" }, { status: 400 })
   }
 
+  // Derive the callback URI from the actual request origin so it always
+  // matches the registered URL regardless of APP_BASE_URL being set.
+  const callbackUri = `${request.nextUrl.origin}/api/account/connected-accounts/callback`
   const state = crypto.randomUUID()
 
   try {
     const result = await initiateConnectedAccount({
       connection: body.connection,
-      redirectUri: CALLBACK_URI,
+      redirectUri: callbackUri,
       state,
     })
 
-    // Store auth_session + state in a short-lived httpOnly cookie so the
-    // callback route can read them after the OAuth redirect returns.
+    // Store auth_session + state + redirectUri in a short-lived httpOnly
+    // cookie. The callback route must pass the EXACT same redirectUri to
+    // /complete, so we persist it here rather than recomputing.
     const jar = await cookies()
-    jar.set("ca_connect_session", JSON.stringify({ authSession: result.auth_session, state }), {
+    jar.set("ca_connect_session", JSON.stringify({ authSession: result.auth_session, state, redirectUri: callbackUri }), {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",

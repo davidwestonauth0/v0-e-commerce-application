@@ -54,11 +54,18 @@ export class MyAccountApiError extends Error {
   }
 }
 
-const SCOPES = [
+// Keep these two scope sets separate: the CA scopes are only requested when
+// actually calling connected-accounts endpoints. Mixing them into every My
+// Account API call would break passkey / TOTP enrollment for users whose
+// refresh tokens were issued before CA scopes were consented.
+const AUTH_METHODS_SCOPES = [
   "read:me:authentication_methods",
   "create:me:authentication_methods",
   "update:me:authentication_methods",
   "delete:me:authentication_methods",
+].join(" ")
+
+const CA_SCOPES = [
   "read:me:connected_accounts",
   "create:me:connected_accounts",
   "delete:me:connected_accounts",
@@ -90,12 +97,12 @@ function getBaseUrl(): string {
   }
 }
 
-async function getMyAccountToken(): Promise<string> {
+async function getMyAccountToken(scope: string = AUTH_METHODS_SCOPES): Promise<string> {
   if (!auth0) throw new MyAccountApiError("Auth0 is not configured")
   try {
     const result = await auth0.getAccessToken({
       audience: getAudience(),
-      scope: SCOPES,
+      scope,
       refresh: true,
     })
     return result.token
@@ -115,8 +122,9 @@ async function getMyAccountToken(): Promise<string> {
 async function callMyAccountApi(
   path: string,
   init?: { method?: string; headers?: Record<string, string>; body?: string },
+  scope?: string,
 ): Promise<Response> {
-  const accessToken = await getMyAccountToken()
+  const accessToken = await getMyAccountToken(scope)
   const keyPair = await getWebDpopKeyPair()
   const dpop = DPoP(
     {} as Parameters<typeof DPoP>[0],
@@ -314,7 +322,7 @@ export interface CompleteConnectResponse {
 }
 
 export async function listConnections(): Promise<ConnectedAccountsConnection[]> {
-  const res = await callMyAccountApi("/connected-accounts/connections")
+  const res = await callMyAccountApi("/connected-accounts/connections", undefined, CA_SCOPES)
   if (!res.ok) {
     const body = await readErrorBody(res)
     throw new MyAccountApiError(
@@ -332,7 +340,7 @@ export async function listConnectedAccounts(
   const path = connection
     ? `/connected-accounts/accounts?connection=${encodeURIComponent(connection)}`
     : "/connected-accounts/accounts"
-  const res = await callMyAccountApi(path)
+  const res = await callMyAccountApi(path, undefined, CA_SCOPES)
   if (!res.ok) {
     const body = await readErrorBody(res)
     throw new MyAccountApiError(
@@ -360,7 +368,7 @@ export async function initiateConnectedAccount(options: {
   const res = await callMyAccountApi("/connected-accounts/connect", {
     method: "POST",
     body: JSON.stringify(body),
-  })
+  }, CA_SCOPES)
   if (!res.ok) {
     const errBody = await readErrorBody(res)
     throw new MyAccountApiError(
@@ -383,7 +391,7 @@ export async function completeConnectedAccount(options: {
       connect_code: options.connectCode,
       redirect_uri: options.redirectUri,
     }),
-  })
+  }, CA_SCOPES)
   if (!res.ok) {
     const errBody = await readErrorBody(res)
     throw new MyAccountApiError(
@@ -398,6 +406,7 @@ export async function deleteConnectedAccount(id: string): Promise<void> {
   const res = await callMyAccountApi(
     `/connected-accounts/accounts/${encodeURIComponent(id)}`,
     { method: "DELETE" },
+    CA_SCOPES,
   )
   if (!res.ok && res.status !== 204) {
     const body = await readErrorBody(res)

@@ -1,0 +1,181 @@
+import "server-only"
+import { AUTH0_DOMAIN, MCP_AUDIENCE } from "./config"
+
+function getClientId(): string {
+  const clientId = process.env.AUTH0_CLIENT_ID ?? ""
+  if (!clientId) throw new Error("AUTH0_CLIENT_ID is not configured")
+  return clientId
+}
+
+function getDomain(): string {
+  if (!AUTH0_DOMAIN) throw new Error("Auth0 domain is not configured")
+  return AUTH0_DOMAIN
+}
+
+export interface TokenResponse {
+  access_token: string
+  id_token?: string
+  token_type: string
+  expires_in: number
+  scope?: string
+}
+
+export interface PasskeyStartResponse {
+  auth_session: string
+  // Standard WebAuthn PublicKeyCredentialCreationOptions — must be forwarded
+  // to the browser for navigator.credentials.create().
+  authn_params_public_key: unknown
+}
+
+// POST /passwordless/start — sends an OTP code via email or SMS.
+export async function startPasswordlessSignup(options: {
+  email?: string
+  phone?: string
+  connection: "email" | "sms"
+}): Promise<void> {
+  const { email, phone, connection } = options
+  const body: Record<string, string> = {
+    client_id: getClientId(),
+    connection,
+    send: "code",
+  }
+  if (connection === "email" && email) body.email = email
+  if (connection === "sms" && phone) body.phone_number = phone
+
+  const res = await fetch(`https://${getDomain()}/passwordless/start`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  })
+
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as {
+      error?: string
+      error_description?: string
+    }
+    throw new Error(
+      err.error_description ?? err.error ?? `Passwordless start failed (${res.status})`,
+    )
+  }
+}
+
+// POST /oauth/token with the passwordless OTP grant — verifies the code and
+// returns tokens.
+export async function verifyPasswordlessOtp(options: {
+  email?: string
+  phone?: string
+  otp: string
+  connection: "email" | "sms"
+}): Promise<TokenResponse> {
+  const { email, phone, otp, connection } = options
+  const username = connection === "email" ? email : phone
+  if (!username) throw new Error("email or phone is required")
+
+  const body: Record<string, string> = {
+    grant_type: "http://auth0.com/oauth/grant-type/passwordless/otp",
+    client_id: getClientId(),
+    username,
+    otp,
+    realm: connection,
+    scope: "openid profile email",
+  }
+  if (process.env.AUTH0_CLIENT_SECRET) body.client_secret = process.env.AUTH0_CLIENT_SECRET
+  if (MCP_AUDIENCE) body.audience = MCP_AUDIENCE
+
+  const res = await fetch(`https://${getDomain()}/oauth/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  })
+
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as {
+      error?: string
+      error_description?: string
+    }
+    throw new Error(
+      err.error_description ?? err.error ?? `OTP verification failed (${res.status})`,
+    )
+  }
+
+  return res.json() as Promise<TokenResponse>
+}
+
+// POST /passkey/register — starts a new-user passkey registration ceremony.
+// Returns the WebAuthn creation options that the browser must process with
+// navigator.credentials.create(), and an auth_session to pass to
+// completePasskeyRegistration once the browser ceremony is done.
+export async function startPasskeyRegistration(options: {
+  email?: string
+  name?: string
+}): Promise<PasskeyStartResponse> {
+  const body: Record<string, unknown> = { client_id: getClientId() }
+  const profile: Record<string, string> = {}
+  if (options.email) profile.email = options.email
+  if (options.name) profile.name = options.name
+  if (Object.keys(profile).length > 0) body.user_profile = profile
+
+  const res = await fetch(`https://${getDomain()}/passkey/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  })
+
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as {
+      error?: string
+      error_description?: string
+      message?: string
+    }
+    throw new Error(
+      err.error_description ??
+        err.error ??
+        err.message ??
+        `Passkey registration start failed (${res.status})`,
+    )
+  }
+
+  return res.json() as Promise<PasskeyStartResponse>
+}
+
+// POST /oauth/token with the WebAuthn passkey grant — exchanges the browser's
+// credential response for tokens, completing new-user registration.
+export async function completePasskeyRegistration(options: {
+  authSession: string
+  // The raw object returned by startRegistration() / navigator.credentials.create()
+  // — pass it as-is; this function handles serialisation.
+  authnResponse: unknown
+}): Promise<TokenResponse> {
+  const body: Record<string, string> = {
+    grant_type: "urn:okta:params:oauth:grant-type:webauthn",
+    client_id: getClientId(),
+    auth_session: options.authSession,
+    authn_response:
+      typeof options.authnResponse === "string"
+        ? options.authnResponse
+        : JSON.stringify(options.authnResponse),
+    scope: "openid profile email",
+  }
+  if (process.env.AUTH0_CLIENT_SECRET) body.client_secret = process.env.AUTH0_CLIENT_SECRET
+  if (MCP_AUDIENCE) body.audience = MCP_AUDIENCE
+
+  const res = await fetch(`https://${getDomain()}/oauth/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  })
+
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as {
+      error?: string
+      error_description?: string
+    }
+    throw new Error(
+      err.error_description ??
+        err.error ??
+        `Passkey registration complete failed (${res.status})`,
+    )
+  }
+
+  return res.json() as Promise<TokenResponse>
+}

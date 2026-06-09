@@ -3,7 +3,11 @@ import Link from "next/link"
 import { auth0, isAuth0Configured } from "@/lib/auth0"
 import {
   listAuthenticationMethods,
+  listConnections,
+  listConnectedAccounts,
   type AuthenticationMethod,
+  type ConnectedAccountsConnection,
+  type ConnectedAccount,
 } from "@/lib/auth0-myaccount"
 import {
   listOrdersForCurrentUser,
@@ -12,6 +16,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { SecuritySection } from "@/components/account/security-section"
+import { ConnectedAccountsSection } from "@/components/account/connected-accounts-section"
 import { formatGBP } from "@/lib/format"
 
 const statusColors: Record<string, string> = {
@@ -65,6 +70,18 @@ export default async function AccountPage() {
     authMethods = await listAuthenticationMethods()
   } catch (err) {
     authMethodsError = err instanceof Error ? err.message : "Unknown error"
+  }
+
+  let connections: ConnectedAccountsConnection[] = []
+  let connectedAccounts: ConnectedAccount[] = []
+  let connectedAccountsError: string | null = null
+  try {
+    ;[connections, connectedAccounts] = await Promise.all([
+      listConnections(),
+      listConnectedAccounts(),
+    ])
+  } catch (err) {
+    connectedAccountsError = err instanceof Error ? err.message : "Unknown error"
   }
 
   return (
@@ -172,6 +189,12 @@ export default async function AccountPage() {
           </section>
 
           <SecuritySection methods={authMethods} error={authMethodsError} />
+
+          <ConnectedAccountsSection
+            connections={connections}
+            accounts={connectedAccounts}
+            error={connectedAccountsError}
+          />
         </div>
       </div>
     </div>

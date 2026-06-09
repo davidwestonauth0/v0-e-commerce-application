@@ -39,7 +39,9 @@ const authHandler = withMcpAuth(
     return auth0Mcp.verify(token)
   },
   {
-    required: true,
+    // false — signup tools must be reachable without a token; tools that
+    // require specific scopes still protect themselves via requireScopes().
+    required: false,
     resourceMetadataPath: "/.well-known/oauth-protected-resource",
   },
 )

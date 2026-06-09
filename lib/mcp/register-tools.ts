@@ -12,6 +12,12 @@ import {
   mcpFindOrderByNumber,
   mcpListOrders,
 } from "./orders-client"
+import {
+  startPasswordlessSignup,
+  verifyPasswordlessOtp,
+  startPasskeyRegistration,
+  completePasskeyRegistration,
+} from "./signup"
 
 const queryProductsSchema = {
   category: z
@@ -263,5 +269,178 @@ export function registerTools(server: McpServer) {
         }
       },
     ),
+  )
+
+  // ── Signup tools (no auth required) ────────────────────────────────────────
+  //
+  // Passkey flow (2 steps, browser relay required between them):
+  //   1. signup_passkey_start   → returns WebAuthn creation options + auth_session
+  //   2. [browser calls startRegistration() with those options]
+  //   3. signup_passkey_complete → exchanges the credential for tokens
+  //
+  // Passwordless flow (2 steps, fully server-side):
+  //   1. signup_passwordless_start  → Auth0 sends OTP to email / SMS
+  //   2. signup_passwordless_verify → exchanges the OTP for tokens
+
+  const signupPasskeyStartSchema = {
+    email: z.string().email().optional().describe("Email address for the new account"),
+    name: z.string().optional().describe("Display name for the new account"),
+  } as const
+
+  server.registerTool(
+    "signup_passkey_start",
+    {
+      title: "Start Passkey Sign-Up",
+      description:
+        "Begins passkey (WebAuthn) registration for a new user. " +
+        "Returns authn_params_public_key — the WebAuthn creation options the browser " +
+        "must process with navigator.credentials.create() — and an auth_session token " +
+        "to pass to signup_passkey_complete once the browser ceremony is done.",
+      inputSchema: signupPasskeyStartSchema,
+      annotations: { readOnlyHint: false },
+    },
+    async (args) => {
+      try {
+        const result = await startPasskeyRegistration({
+          email: args.email,
+          name: args.name,
+        })
+        return jsonContent({
+          auth_session: result.auth_session,
+          authn_params_public_key: result.authn_params_public_key,
+          instructions:
+            "Pass authn_params_public_key to startRegistration() in the browser, " +
+            "then call signup_passkey_complete with the credential response and auth_session.",
+        })
+      } catch (error) {
+        return errorContent(error)
+      }
+    },
+  )
+
+  const signupPasskeyCompleteSchema = {
+    auth_session: z
+      .string()
+      .describe("The auth_session value returned by signup_passkey_start"),
+    authn_response: z
+      .union([z.string(), z.record(z.unknown())])
+      .describe(
+        "The credential object returned by startRegistration() / navigator.credentials.create(). " +
+          "Pass it as-is (object or JSON string).",
+      ),
+  } as const
+
+  server.registerTool(
+    "signup_passkey_complete",
+    {
+      title: "Complete Passkey Sign-Up",
+      description:
+        "Completes passkey (WebAuthn) registration by exchanging the browser's " +
+        "credential response and auth_session for Auth0 tokens. " +
+        "Call this after the browser has finished the navigator.credentials.create() ceremony.",
+      inputSchema: signupPasskeyCompleteSchema,
+      annotations: { readOnlyHint: false },
+    },
+    async (args) => {
+      try {
+        const tokens = await completePasskeyRegistration({
+          authSession: args.auth_session,
+          authnResponse: args.authn_response,
+        })
+        return jsonContent({
+          token_type: tokens.token_type,
+          expires_in: tokens.expires_in,
+          scope: tokens.scope,
+          // Return the access token so the caller can use the MCP server.
+          // Omit id_token to avoid leaking PII in conversation context.
+          access_token: tokens.access_token,
+        })
+      } catch (error) {
+        return errorContent(error)
+      }
+    },
+  )
+
+  const signupPasswordlessStartSchema = {
+    connection: z
+      .enum(["email", "sms"])
+      .describe('Delivery channel: "email" sends an OTP to the email address, "sms" to the phone number'),
+    email: z
+      .string()
+      .email()
+      .optional()
+      .describe("Required when connection is email"),
+    phone: z
+      .string()
+      .optional()
+      .describe('Required when connection is sms — E.164 format, e.g. "+14155552671"'),
+  } as const
+
+  server.registerTool(
+    "signup_passwordless_start",
+    {
+      title: "Start Passwordless Sign-Up",
+      description:
+        "Sends a one-time passcode (OTP) to the user's email address or phone number. " +
+        "Works for both new sign-ups and returning users (Auth0 creates the account if it " +
+        "doesn't exist). After calling this, ask the user for the OTP and pass it to " +
+        "signup_passwordless_verify.",
+      inputSchema: signupPasswordlessStartSchema,
+      annotations: { readOnlyHint: false },
+    },
+    async (args) => {
+      try {
+        await startPasswordlessSignup({
+          connection: args.connection,
+          email: args.email,
+          phone: args.phone,
+        })
+        const destination = args.connection === "email" ? args.email : args.phone
+        return jsonContent({
+          sent: true,
+          destination,
+          message: `OTP sent to ${destination}. Ask the user for the code, then call signup_passwordless_verify.`,
+        })
+      } catch (error) {
+        return errorContent(error)
+      }
+    },
+  )
+
+  const signupPasswordlessVerifySchema = {
+    connection: z.enum(["email", "sms"]).describe("Must match the value used in signup_passwordless_start"),
+    email: z.string().email().optional().describe("Required when connection is email"),
+    phone: z.string().optional().describe("Required when connection is sms"),
+    otp: z.string().describe("The one-time passcode the user received"),
+  } as const
+
+  server.registerTool(
+    "signup_passwordless_verify",
+    {
+      title: "Verify Passwordless OTP",
+      description:
+        "Verifies the OTP sent by signup_passwordless_start and returns Auth0 tokens. " +
+        "The access_token in the response can be used to authenticate subsequent MCP tool calls.",
+      inputSchema: signupPasswordlessVerifySchema,
+      annotations: { readOnlyHint: false },
+    },
+    async (args) => {
+      try {
+        const tokens = await verifyPasswordlessOtp({
+          connection: args.connection,
+          email: args.email,
+          phone: args.phone,
+          otp: args.otp,
+        })
+        return jsonContent({
+          token_type: tokens.token_type,
+          expires_in: tokens.expires_in,
+          scope: tokens.scope,
+          access_token: tokens.access_token,
+        })
+      } catch (error) {
+        return errorContent(error)
+      }
+    },
   )
 }

@@ -59,6 +59,9 @@ const SCOPES = [
   "create:me:authentication_methods",
   "update:me:authentication_methods",
   "delete:me:authentication_methods",
+  "read:me:connected_accounts",
+  "create:me:connected_accounts",
+  "delete:me:connected_accounts",
 ].join(" ")
 
 // The My Account API is registered against the tenant's canonical domain
@@ -275,6 +278,131 @@ export async function verifyAuthenticationMethod(
     })
     throw new MyAccountApiError(
       `Failed to verify authentication method: ${errBody.detail || res.statusText}`,
+      res.status,
+    )
+  }
+}
+
+// ── Connected Accounts (Token Vault) ─────────────────────────────────────────
+
+export interface ConnectedAccountsConnection {
+  name: string
+  strategy: string
+  scopes: string[]
+}
+
+export interface ConnectedAccount {
+  id: string
+  connection: string
+  access_type: string
+  scopes: string[]
+  created_at: string
+}
+
+export interface InitiateConnectResponse {
+  auth_session: string
+  connect_uri: string
+  expires_in: number
+}
+
+export interface CompleteConnectResponse {
+  id: string
+  connection: string
+  created_at: string
+  scopes: string[]
+  access_type: string
+}
+
+export async function listConnections(): Promise<ConnectedAccountsConnection[]> {
+  const res = await callMyAccountApi("/connected-accounts/connections")
+  if (!res.ok) {
+    const body = await readErrorBody(res)
+    throw new MyAccountApiError(
+      `Failed to list connections: ${body.detail ?? res.statusText}`,
+      res.status,
+    )
+  }
+  const data = (await res.json()) as { connections?: ConnectedAccountsConnection[] }
+  return data.connections ?? []
+}
+
+export async function listConnectedAccounts(
+  connection?: string,
+): Promise<ConnectedAccount[]> {
+  const path = connection
+    ? `/connected-accounts/accounts?connection=${encodeURIComponent(connection)}`
+    : "/connected-accounts/accounts"
+  const res = await callMyAccountApi(path)
+  if (!res.ok) {
+    const body = await readErrorBody(res)
+    throw new MyAccountApiError(
+      `Failed to list connected accounts: ${body.detail ?? res.statusText}`,
+      res.status,
+    )
+  }
+  const data = (await res.json()) as { accounts?: ConnectedAccount[] }
+  return data.accounts ?? []
+}
+
+export async function initiateConnectedAccount(options: {
+  connection: string
+  redirectUri: string
+  state: string
+  scopes?: string[]
+}): Promise<InitiateConnectResponse> {
+  const body: Record<string, unknown> = {
+    connection: options.connection,
+    redirect_uri: options.redirectUri,
+    state: options.state,
+  }
+  if (options.scopes?.length) body.scopes = options.scopes
+
+  const res = await callMyAccountApi("/connected-accounts/connect", {
+    method: "POST",
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) {
+    const errBody = await readErrorBody(res)
+    throw new MyAccountApiError(
+      `Failed to initiate connected account: ${errBody.detail ?? res.statusText}`,
+      res.status,
+    )
+  }
+  return res.json() as Promise<InitiateConnectResponse>
+}
+
+export async function completeConnectedAccount(options: {
+  authSession: string
+  connectCode: string
+  redirectUri: string
+}): Promise<CompleteConnectResponse> {
+  const res = await callMyAccountApi("/connected-accounts/complete", {
+    method: "POST",
+    body: JSON.stringify({
+      auth_session: options.authSession,
+      connect_code: options.connectCode,
+      redirect_uri: options.redirectUri,
+    }),
+  })
+  if (!res.ok) {
+    const errBody = await readErrorBody(res)
+    throw new MyAccountApiError(
+      `Failed to complete connected account: ${errBody.detail ?? res.statusText}`,
+      res.status,
+    )
+  }
+  return res.json() as Promise<CompleteConnectResponse>
+}
+
+export async function deleteConnectedAccount(id: string): Promise<void> {
+  const res = await callMyAccountApi(
+    `/connected-accounts/accounts/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+  )
+  if (!res.ok && res.status !== 204) {
+    const body = await readErrorBody(res)
+    throw new MyAccountApiError(
+      `Failed to delete connected account: ${body.detail ?? res.statusText}`,
       res.status,
     )
   }

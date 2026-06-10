@@ -2,6 +2,7 @@ import { getUser } from "@/lib/auth0"
 import { Header } from "@/components/store/header"
 import { Footer } from "@/components/store/footer"
 import { CartProvider } from "@/lib/cart-context"
+import { AgentDialog } from "@/components/agent/AgentDialog"
 
 export default async function StoreLayout({
   children,
@@ -16,6 +17,7 @@ export default async function StoreLayout({
         <Header user={user} />
         <main className="flex-1">{children}</main>
         <Footer />
+        {user && <AgentDialog />}
       </div>
     </CartProvider>
   )

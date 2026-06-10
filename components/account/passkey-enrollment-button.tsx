@@ -41,32 +41,37 @@ export function PasskeyEnrollmentButton() {
         throw new Error(startBody.error || `Enrollment failed (${startRes.status})`)
       }
       const enrollment = startBody.data as EnrollResponse
-      // Guard: Auth0 must return an `id` for the pending enrollment — without it
-      // the verify URL becomes /undefined/verify and the request fails.
-      if (!enrollment.id) {
-        console.error("[passkey] enrollment response missing id:", enrollment)
-        throw new Error(
-          "Passkey enrollment failed: Auth0 did not return an enrollment ID. " +
-          "Check server logs for the full enrollment response.",
-        )
-      }
       const optionsJSON = extractWebAuthnOptions(enrollment) as Parameters<
         typeof startRegistration
       >[0]["optionsJSON"]
 
       const credential = await startRegistration({ optionsJSON })
 
-      const verifyRes = await fetch(
-        `/api/account/authentication-methods/${encodeURIComponent(enrollment.id)}/verify`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            authn_response: credential,
-            ...(enrollment.auth_session ? { auth_session: enrollment.auth_session } : {}),
-          }),
-        },
-      )
+      // Auth0 passkey enrollment is two-phase:
+      //   • Start  → POST /authentication-methods  → no id, returns auth_session + WebAuthn options
+      //   • Complete → POST /authentication-methods  → sends credential back, Auth0 creates the method
+      // TOTP is single-phase: start returns an id, then /[id]/verify confirms the OTP.
+      const verifyRes = enrollment.id
+        ? await fetch(
+            `/api/account/authentication-methods/${encodeURIComponent(enrollment.id)}/verify`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                authn_response: credential,
+                ...(enrollment.auth_session ? { auth_session: enrollment.auth_session } : {}),
+              }),
+            },
+          )
+        : await fetch("/api/account/authentication-methods", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              authn_response: credential,
+              auth_session: enrollment.auth_session,
+            }),
+          })
+
       if (!verifyRes.ok && verifyRes.status !== 204) {
         const body = await verifyRes.json().catch(() => ({}))
         throw new Error(body.error || `Verification failed (${verifyRes.status})`)

@@ -265,10 +265,53 @@ export async function enrollAuthenticationMethod(
     )
   }
   const data = (await res.json()) as EnrollResponse
-  // Temporary diagnostic: log the enrollment response so we can confirm
-  // which fields Auth0 returns for passkey vs TOTP.
   console.log("[my-account] enrollAuthenticationMethod response keys:", Object.keys(data))
   return data
+}
+
+// Strip non-standard @simplewebauthn fields before sending to Auth0.
+// Shared by both the [id]/verify route and passkey completion.
+function normalizeWebAuthnResponse(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object") return raw
+  const cred = raw as Record<string, unknown>
+  const resp = cred.response as Record<string, unknown> | undefined
+  if (!resp || typeof resp !== "object") return raw
+  const cleanResponse: Record<string, unknown> = {
+    attestationObject: resp.attestationObject,
+    clientDataJSON: resp.clientDataJSON,
+  }
+  if (Array.isArray(resp.transports)) cleanResponse.transports = resp.transports
+  return {
+    id: cred.id,
+    rawId: cred.rawId,
+    response: cleanResponse,
+    type: cred.type,
+  }
+}
+
+// Passkey enrollment is a two-step flow: the start call returns
+// auth_session + WebAuthn options (no ID). Completion POSTs the credential
+// back to the same endpoint and Auth0 creates the auth method atomically.
+export async function completePasskeyEnrollment(options: {
+  authSession: string
+  authnResponse: unknown
+}): Promise<EnrollResponse> {
+  const res = await callMyAccountApi("/authentication-methods", {
+    method: "POST",
+    body: JSON.stringify({
+      type: "passkey",
+      auth_session: options.authSession,
+      authn_response: normalizeWebAuthnResponse(options.authnResponse),
+    }),
+  })
+  if (!res.ok) {
+    const body = await readErrorBody(res)
+    throw new MyAccountApiError(
+      `Failed to complete passkey enrollment: ${body.detail ?? res.statusText}`,
+      res.status,
+    )
+  }
+  return (await res.json()) as EnrollResponse
 }
 
 export async function verifyAuthenticationMethod(

@@ -16,9 +16,6 @@ import { createOpenAI } from "@ai-sdk/openai"
 const litellm = createOpenAI({
   baseURL: process.env.LITELLM_BASE_URL ?? "http://localhost:4000",
   apiKey: process.env.LITELLM_API_KEY ?? "placeholder",
-  // "compatible" forces /v1/chat/completions — LiteLLM does not implement
-  // OpenAI's newer Responses API (/v1/responses) which is the default in v3+.
-  compatibility: "compatible",
 })
 import { setAIContext } from "@auth0/ai-vercel"
 import { errorSerializer, withInterruptions } from "@auth0/ai-vercel/interrupts"
@@ -129,7 +126,7 @@ export async function POST(req: Request) {
       async ({ writer }: { writer: UIMessageStreamWriter<UIMessage> }) => {
         const modelMessages = await convertToModelMessages(messages)
         const result = streamText({
-          model: litellm(process.env.LITELLM_MODEL ?? "gemini-2.5-flash"),
+          model: litellm.chat(process.env.LITELLM_MODEL ?? "gemini-2.5-flash"),
           system: SYSTEM_PROMPT,
           messages: modelMessages,
           tools,

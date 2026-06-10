@@ -4,6 +4,7 @@ import {
   listAuthenticationMethods,
   deleteAuthenticationMethod,
   enrollAuthenticationMethod,
+  completePasskeyEnrollment,
   MyAccountApiError,
   type EnrollmentType,
 } from "@/lib/auth0-myaccount"
@@ -39,11 +40,30 @@ export async function POST(request: NextRequest) {
   const { error } = await requireSession()
   if (error) return error
 
-  let body: { type?: string; name?: string }
+  let body: { type?: string; name?: string; authn_response?: unknown; auth_session?: string }
   try {
-    body = (await request.json()) as { type?: string; name?: string }
+    body = (await request.json()) as typeof body
   } catch {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 })
+  }
+
+  // Passkey completion: browser sends authn_response + auth_session back to
+  // this same endpoint. Auth0 creates the auth method atomically on this call.
+  if (body.authn_response !== undefined) {
+    if (!body.auth_session) {
+      return NextResponse.json({ error: "auth_session is required" }, { status: 400 })
+    }
+    try {
+      const data = await completePasskeyEnrollment({
+        authSession: body.auth_session,
+        authnResponse: body.authn_response,
+      })
+      return NextResponse.json({ data })
+    } catch (err) {
+      const status = err instanceof MyAccountApiError && err.status ? err.status : 500
+      const message = err instanceof Error ? err.message : "Unknown error"
+      return NextResponse.json({ error: message }, { status })
+    }
   }
 
   const type = body.type as EnrollmentType | undefined

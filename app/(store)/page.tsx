@@ -47,9 +47,6 @@ export default async function HomePage() {
                 <ArrowRight className="h-4 w-4" />
               </Link>
             </Button>
-            <Button asChild variant="outline" size="lg">
-              <Link href="/agent">Try AI Shopping Agent</Link>
-            </Button>
           </div>
         </div>
       </section>
@@ -107,22 +104,6 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* AI Agent Promo */}
-      <section className="py-20 px-4">
-        <div className="container mx-auto max-w-4xl text-center">
-          <span className="text-sm font-medium text-accent uppercase tracking-wide">New Feature</span>
-          <h2 className="text-3xl sm:text-4xl font-semibold mt-4 mb-6 text-balance">
-            Shop with Your Personal AI Assistant
-          </h2>
-          <p className="text-lg text-muted-foreground mb-8 max-w-2xl mx-auto">
-            Our AI shopping agent can help you find the perfect outfit, check stock availability, 
-            and even place orders on your behalf. Experience the future of shopping.
-          </p>
-          <Button asChild size="lg">
-            <Link href="/agent">Try the AI Agent</Link>
-          </Button>
-        </div>
-      </section>
     </div>
   )
 }

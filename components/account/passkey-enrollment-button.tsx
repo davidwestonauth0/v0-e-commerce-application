@@ -41,6 +41,15 @@ export function PasskeyEnrollmentButton() {
         throw new Error(startBody.error || `Enrollment failed (${startRes.status})`)
       }
       const enrollment = startBody.data as EnrollResponse
+      // Guard: Auth0 must return an `id` for the pending enrollment — without it
+      // the verify URL becomes /undefined/verify and the request fails.
+      if (!enrollment.id) {
+        console.error("[passkey] enrollment response missing id:", enrollment)
+        throw new Error(
+          "Passkey enrollment failed: Auth0 did not return an enrollment ID. " +
+          "Check server logs for the full enrollment response.",
+        )
+      }
       const optionsJSON = extractWebAuthnOptions(enrollment) as Parameters<
         typeof startRegistration
       >[0]["optionsJSON"]

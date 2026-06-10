@@ -55,13 +55,16 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "connection is required" }, { status: 400 })
   }
 
-  // Prefer APP_BASE_URL so the value matches what's registered in Auth0.
-  // request.nextUrl.origin can return an internal/proxy URL (e.g. localhost)
-  // when the app sits behind a reverse proxy, causing Auth0 to reject the
-  // redirect_uri as unregistered.
+  // Build the callback URI using the most reliable public origin available.
+  // Priority: explicit APP_BASE_URL → VERCEL_URL → x-forwarded-host (reverse
+  // proxy) → request.nextUrl.origin (last resort, may be internal).
+  const forwardedHost = request.headers.get("x-forwarded-host")
+  const forwardedProto = request.headers.get("x-forwarded-proto") ?? "https"
   const appBaseUrl =
     process.env.APP_BASE_URL ||
-    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : request.nextUrl.origin)
+    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null) ||
+    (forwardedHost ? `${forwardedProto}://${forwardedHost}` : null) ||
+    request.nextUrl.origin
   const callbackUri = `${appBaseUrl}/api/account/connected-accounts/callback`
   const state = crypto.randomUUID()
 

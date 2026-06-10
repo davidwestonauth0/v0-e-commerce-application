@@ -16,6 +16,9 @@ import { createOpenAI } from "@ai-sdk/openai"
 const litellm = createOpenAI({
   baseURL: process.env.LITELLM_BASE_URL ?? "http://localhost:4000",
   apiKey: process.env.LITELLM_API_KEY ?? "placeholder",
+  // "compatible" forces /v1/chat/completions — LiteLLM does not implement
+  // OpenAI's newer Responses API (/v1/responses) which is the default in v3+.
+  compatibility: "compatible",
 })
 import { setAIContext } from "@auth0/ai-vercel"
 import { errorSerializer, withInterruptions } from "@auth0/ai-vercel/interrupts"

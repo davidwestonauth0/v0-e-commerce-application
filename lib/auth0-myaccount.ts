@@ -264,7 +264,11 @@ export async function enrollAuthenticationMethod(
       res.status,
     )
   }
-  return (await res.json()) as EnrollResponse
+  const data = (await res.json()) as EnrollResponse
+  // Temporary diagnostic: log the enrollment response so we can confirm
+  // which fields Auth0 returns for passkey vs TOTP.
+  console.log("[my-account] enrollAuthenticationMethod response keys:", Object.keys(data))
+  return data
 }
 
 export async function verifyAuthenticationMethod(
@@ -364,6 +368,11 @@ export async function initiateConnectedAccount(options: {
     state: options.state,
   }
   if (options.scopes?.length) body.scopes = options.scopes
+
+  // Diagnostic: confirm what is sent to Auth0. If redirect_uri shows as
+  // undefined here, APP_BASE_URL is not set and the origin fallback is
+  // returning something unexpected from request.nextUrl.origin.
+  console.log("[connected-accounts] initiating connect, body:", JSON.stringify(body))
 
   const res = await callMyAccountApi("/connected-accounts/connect", {
     method: "POST",

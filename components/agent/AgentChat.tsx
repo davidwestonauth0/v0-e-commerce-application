@@ -206,9 +206,9 @@ export function AgentChat() {
       AuthorizationRequestExpiredInterrupt.isInterrupt(toolInterrupt))
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex flex-col h-full overflow-hidden">
       {/* Messages */}
-      <ScrollArea className="flex-1 px-4 py-3">
+      <ScrollArea className="flex-1 min-h-0 px-4 py-3">
         {messages.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-center py-8 px-2">
             <Sparkles className="h-8 w-8 text-muted-foreground/40 mb-3" />

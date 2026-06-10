@@ -45,7 +45,14 @@ export function PasskeyEnrollmentButton() {
         typeof startRegistration
       >[0]["optionsJSON"]
 
-      const credential = await startRegistration({ optionsJSON })
+      let credential: Awaited<ReturnType<typeof startRegistration>>
+      try {
+        credential = await startRegistration({ optionsJSON })
+        console.log("[passkey] startRegistration succeeded, id:", credential.id)
+      } catch (registrationErr) {
+        console.error("[passkey] startRegistration threw:", registrationErr)
+        throw registrationErr
+      }
 
       // Auth0 passkey enrollment is two-phase:
       //   • Start  → POST /authentication-methods  → no id, returns auth_session + WebAuthn options
@@ -72,20 +79,25 @@ export function PasskeyEnrollmentButton() {
             }),
           })
 
+      console.log("[passkey] completion response status:", verifyRes.status)
       if (!verifyRes.ok && verifyRes.status !== 204) {
         const body = await verifyRes.json().catch(() => ({}))
+        console.error("[passkey] completion failed:", body)
         throw new Error(body.error || `Verification failed (${verifyRes.status})`)
       }
 
       toast.success("Passkey added")
       router.refresh()
     } catch (err) {
+      console.error("[passkey] enroll error:", err)
       // WebAuthn aborts (user cancellation) come through as DOMException.
-      const message =
-        err instanceof Error
-          ? err.name === "NotAllowedError" || err.name === "AbortError"
-            ? "Passkey enrollment cancelled"
-            : err.message
+      const isCancel =
+        err instanceof Error &&
+        (err.name === "NotAllowedError" || err.name === "AbortError")
+      const message = isCancel
+        ? "Passkey enrollment cancelled"
+        : err instanceof Error
+          ? `${err.name}: ${err.message}`
           : "Could not add passkey"
       toast.error(message)
     } finally {

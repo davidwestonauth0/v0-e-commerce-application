@@ -269,23 +269,22 @@ export async function enrollAuthenticationMethod(
   return data
 }
 
-// Strip non-standard @simplewebauthn fields before sending to Auth0.
-// Shared by both the [id]/verify route and passkey completion.
+// Strip only the non-standard @simplewebauthn fields from the response sub-object.
+// publicKey, publicKeyAlgorithm, authenticatorData are added by @simplewebauthn
+// client-side for convenience but are not part of the standard
+// AuthenticatorAttestationResponseJSON spec. Keep everything else.
 function normalizeWebAuthnResponse(raw: unknown): unknown {
   if (!raw || typeof raw !== "object") return raw
   const cred = raw as Record<string, unknown>
   const resp = cred.response as Record<string, unknown> | undefined
   if (!resp || typeof resp !== "object") return raw
-  const cleanResponse: Record<string, unknown> = {
-    attestationObject: resp.attestationObject,
-    clientDataJSON: resp.clientDataJSON,
-  }
-  if (Array.isArray(resp.transports)) cleanResponse.transports = resp.transports
+
+  // Rebuild response keeping only standard fields.
+  const { publicKey: _pk, publicKeyAlgorithm: _alg, authenticatorData: _ad, ...standardResp } = resp
+
   return {
-    id: cred.id,
-    rawId: cred.rawId,
-    response: cleanResponse,
-    type: cred.type,
+    ...cred,
+    response: standardResp,
   }
 }
 
@@ -330,6 +329,8 @@ export async function verifyAuthenticationMethod(
       statusText: res.statusText,
       bodyKeys: Object.keys(body),
       errorBody: errBody,
+      // Log full validation_errors so we can see which specific field Auth0 rejects.
+      validationErrors: JSON.stringify((errBody as Record<string, unknown>).validation_errors ?? null),
     })
     throw new MyAccountApiError(
       `Failed to verify authentication method: ${errBody.detail || res.statusText}`,

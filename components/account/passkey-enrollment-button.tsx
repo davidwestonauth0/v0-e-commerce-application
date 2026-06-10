@@ -54,30 +54,25 @@ export function PasskeyEnrollmentButton() {
         throw registrationErr
       }
 
-      // Auth0 passkey enrollment is two-phase:
-      //   • Start  → POST /authentication-methods  → no id, returns auth_session + WebAuthn options
-      //   • Complete → POST /authentication-methods  → sends credential back, Auth0 creates the method
-      // TOTP is single-phase: start returns an id, then /[id]/verify confirms the OTP.
-      const verifyRes = enrollment.id
-        ? await fetch(
-            `/api/account/authentication-methods/${encodeURIComponent(enrollment.id)}/verify`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                authn_response: credential,
-                ...(enrollment.auth_session ? { auth_session: enrollment.auth_session } : {}),
-              }),
-            },
-          )
-        : await fetch("/api/account/authentication-methods", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              authn_response: credential,
-              auth_session: enrollment.auth_session,
-            }),
-          })
+      // Auth0 passkey enrollment uses auth_session as the path identifier for verify.
+      // The start call returns no id; we use the auth_session value as the {id}
+      // segment in the existing /[id]/verify route, which calls
+      // POST /me/v1/authentication-methods/{auth_session}/verify on Auth0.
+      const verifyId = enrollment.id || enrollment.auth_session
+      if (!verifyId) {
+        throw new Error("Passkey enrollment failed: no id or auth_session in start response")
+      }
+      const verifyRes = await fetch(
+        `/api/account/authentication-methods/${encodeURIComponent(verifyId)}/verify`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            authn_response: credential,
+            ...(enrollment.auth_session ? { auth_session: enrollment.auth_session } : {}),
+          }),
+        },
+      )
 
       console.log("[passkey] completion response status:", verifyRes.status)
       if (!verifyRes.ok && verifyRes.status !== 204) {

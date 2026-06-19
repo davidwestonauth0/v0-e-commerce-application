@@ -30,6 +30,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "auth_session and authn_response are required" }, { status: 400 })
   }
 
+  console.log("[passkey/complete] auth_session present:", Boolean(body.auth_session), "authn_response type:", typeof body.authn_response)
+
   try {
     // Complete passkey registration with offline_access so we get a refresh
     // token, which is needed for the session transfer grant.
@@ -38,6 +40,7 @@ export async function POST(request: NextRequest) {
       authnResponse: body.authn_response,
       scope: "openid profile email offline_access",
     })
+    console.log("[passkey/complete] registration ok, token types:", { access: Boolean(tokens.access_token), refresh: Boolean(tokens.refresh_token), id: Boolean(tokens.id_token) })
 
     // Thread the guest session ID through the Auth0 redirect as a correlation
     // ID so claim-guest-order can use it without relying solely on the cookie.

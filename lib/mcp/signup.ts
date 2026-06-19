@@ -146,6 +146,17 @@ export async function startPasskeyRegistration(options: {
   return data
 }
 
+// Strip non-standard @simplewebauthn fields Auth0 rejects (publicKeyAlgorithm,
+// publicKey, authenticatorData) — same pattern as lib/auth0-myaccount.ts.
+function normalizeAuthnResponse(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object") return raw
+  const cred = raw as Record<string, unknown>
+  const resp = cred.response as Record<string, unknown> | undefined
+  if (!resp || typeof resp !== "object") return raw
+  const { publicKey: _pk, publicKeyAlgorithm: _alg, authenticatorData: _ad, ...standardResp } = resp
+  return { ...cred, response: standardResp }
+}
+
 // POST /oauth/token with the WebAuthn passkey grant — exchanges the browser's
 // credential response for tokens, completing new-user registration.
 export async function completePasskeyRegistration(options: {
@@ -159,14 +170,18 @@ export async function completePasskeyRegistration(options: {
     grant_type: "urn:okta:params:oauth:grant-type:webauthn",
     client_id: getClientId(),
     auth_session: options.authSession,
-    authn_response:
+    authn_response: normalizeAuthnResponse(
       typeof options.authnResponse === "string"
         ? JSON.parse(options.authnResponse)
         : options.authnResponse,
+    ),
     scope: options.scope ?? "openid profile email",
   }
   if (process.env.AUTH0_CLIENT_SECRET) body.client_secret = process.env.AUTH0_CLIENT_SECRET
   if (MCP_AUDIENCE) body.audience = MCP_AUDIENCE
+
+  const bodyForLog = { ...body, authn_response: "<redacted>", client_secret: body.client_secret ? "<set>" : "<unset>" }
+  console.log("[passkey/complete] POST /oauth/token body keys:", bodyForLog)
 
   const res = await fetch(`https://${getDomain()}/oauth/token`, {
     method: "POST",
@@ -179,6 +194,7 @@ export async function completePasskeyRegistration(options: {
       error?: string
       error_description?: string
     }
+    console.error("[passkey/complete] /oauth/token failed:", res.status, JSON.stringify(err))
     throw new Error(
       err.error_description ??
         err.error ??

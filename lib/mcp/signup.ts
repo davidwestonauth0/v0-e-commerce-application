@@ -155,14 +155,14 @@ export async function completePasskeyRegistration(options: {
   authnResponse: unknown
   scope?: string
 }): Promise<TokenResponse> {
-  const body: Record<string, string> = {
+  const body: Record<string, unknown> = {
     grant_type: "urn:okta:params:oauth:grant-type:webauthn",
     client_id: getClientId(),
     auth_session: options.authSession,
     authn_response:
       typeof options.authnResponse === "string"
-        ? options.authnResponse
-        : JSON.stringify(options.authnResponse),
+        ? JSON.parse(options.authnResponse)
+        : options.authnResponse,
     scope: options.scope ?? "openid profile email",
   }
   if (process.env.AUTH0_CLIENT_SECRET) body.client_secret = process.env.AUTH0_CLIENT_SECRET

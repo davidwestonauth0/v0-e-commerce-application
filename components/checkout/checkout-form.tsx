@@ -13,11 +13,12 @@ import { useCart } from "@/lib/cart-context"
 import { toast } from "sonner"
 import { FieldGroup, Field, FieldLabel } from "@/components/ui/field"
 import { formatGBP } from "@/lib/format"
-import { submitOrder } from "@/app/(store)/checkout/actions"
+import { submitOrder, submitGuestOrder } from "@/app/(store)/checkout/actions"
 import {
   prefillFromUser,
   buildSignupUrl,
   buildScopeUpgradeUrl,
+  buildGuestConfirmationUrl,
 } from "@/lib/checkout/prefill"
 
 interface CheckoutFormProps {
@@ -66,15 +67,48 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
       toast.error("Your cart is empty")
       return
     }
-    if (!isLoggedIn) {
-      // Defensive — submit button is disabled in this state, but if a keyboard
-      // submission slips through, route them to signup with what they've typed.
-      redirectForSignup()
-      return
-    }
 
     setIsLoading(true)
     try {
+      if (!isLoggedIn) {
+        // Guest checkout — create order without auth, then offer passkey signup
+        if (!formData.email) {
+          toast.error("Please enter your email address")
+          setIsLoading(false)
+          return
+        }
+        const cartItems = items.map((item) => ({
+          product_id: item.product_id,
+          product_name: item.product_name,
+          product_sku: item.product_sku,
+          quantity: item.quantity,
+          size: item.size ?? null,
+          color: item.color ?? null,
+          unit_price: item.unit_price,
+        }))
+        const result = await submitGuestOrder({
+          email: formData.email,
+          items: cartItems,
+          shipping_address: {
+            first_name: formData.first_name,
+            last_name: formData.last_name,
+            address_line1: formData.address_line1,
+            address_line2: formData.address_line2,
+            city: formData.city,
+            state: formData.state,
+            postal_code: formData.postal_code,
+            country: formData.country,
+          },
+        })
+        if (result.ok) {
+          clearCart()
+          router.push(buildGuestConfirmationUrl(result.order_number, formData.email))
+          return
+        }
+        toast.error(result.error || "Failed to create order")
+        return
+      }
+
       const result = await submitOrder({
         items,
         shipping_address: {
@@ -255,33 +289,22 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
             </p>
           </div>
 
-          {isLoggedIn ? (
-            <Button type="submit" size="lg" className="w-full" disabled={isLoading}>
-              {isLoading ? (
-                <>
-                  <Spinner className="mr-2" />
-                  Processing...
-                </>
-              ) : (
-                `Complete Order - ${formatGBP(total)}`
-              )}
+          <Button type="submit" size="lg" className="w-full" disabled={isLoading}>
+            {isLoading ? (
+              <>
+                <Spinner className="mr-2" />
+                Processing...
+              </>
+            ) : (
+              `${isLoggedIn ? "Complete Order" : "Continue as Guest"} — ${formatGBP(total)}`
+            )}
+          </Button>
+          {!isLoggedIn && (
+            <Button asChild type="button" variant="outline" size="lg" className="w-full">
+              <a href="/auth/login?returnTo=/checkout">
+                Sign in to your account
+              </a>
             </Button>
-          ) : (
-            <div className="space-y-3">
-              <Button
-                type="button"
-                size="lg"
-                className="w-full"
-                onClick={redirectForSignup}
-              >
-                Create account & continue - {formatGBP(total)}
-              </Button>
-              <Button asChild type="button" variant="outline" size="lg" className="w-full">
-                <a href="/auth/login?returnTo=/checkout">
-                  Sign in & continue
-                </a>
-              </Button>
-            </div>
           )}
         </form>
 

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import React, { useEffect, useRef, useState } from "react"
 import { useChat } from "@ai-sdk/react"
 import { DefaultChatTransport } from "ai"
 import { useInterruptions } from "@auth0/ai-vercel/react"
@@ -94,24 +94,58 @@ function ToolCallDisplay({ part }: { part: ToolInvocationPart }) {
   )
 }
 
-function ToolOutputDisplay({ output, toolName }: { output: unknown; toolName: string }) {
+function ToolOutputDisplay({
+  output,
+  toolName,
+}: {
+  output: unknown
+  toolName: string
+}) {
   if (!output || typeof output !== "object") return null
   const data = output as Record<string, unknown>
 
   if (toolName === "query_products" && Array.isArray(data.products)) {
-    const products = data.products as Array<{ name: string; price: number | string; stock_quantity?: number }>
+    const products = data.products as Array<{
+      id: string
+      name: string
+      price: number | string
+      stock_quantity?: number
+      colors?: string[]
+      sizes?: string[]
+      image_url?: string | null
+    }>
     return (
-      <div className="space-y-2">
-        <p className="text-muted-foreground">Found {String(data.count)} products:</p>
-        {products.slice(0, 3).map((p, i) => (
-          <div key={i} className="flex items-center justify-between p-2 bg-background rounded border">
-            <span className="font-medium">{p.name}</span>
-            <div className="flex items-center gap-2">
-              <span className="text-accent font-semibold">£{p.price}</span>
+      <div className="space-y-3">
+        <p className="text-xs text-muted-foreground">Found {String(data.count)} product{Number(data.count) !== 1 ? "s" : ""}:</p>
+        {products.slice(0, 4).map((p, i) => (
+          <div key={i} className="bg-background rounded border overflow-hidden">
+            {p.image_url && (
+              <img
+                src={p.image_url}
+                alt={p.name}
+                className="w-full h-32 object-cover"
+                loading="lazy"
+              />
+            )}
+            <div className="p-2 space-y-1.5">
+              <div className="flex items-start justify-between gap-2">
+                <span className="font-medium text-sm leading-tight">{p.name}</span>
+                <span className="text-accent font-semibold text-sm shrink-0">£{p.price}</span>
+              </div>
               {typeof p.stock_quantity === "number" && (
-                <Badge variant="outline" className="text-xs">
+                <p className="text-xs text-muted-foreground">
                   {p.stock_quantity > 0 ? `${p.stock_quantity} in stock` : "Out of stock"}
-                </Badge>
+                </p>
+              )}
+              {Array.isArray(p.sizes) && p.sizes.length > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  Sizes: {p.sizes.join(", ")}
+                </p>
+              )}
+              {Array.isArray(p.colors) && p.colors.length > 0 && (
+                <p className="text-xs text-muted-foreground capitalize">
+                  Colours: {p.colors.join(", ")}
+                </p>
               )}
             </div>
           </div>
@@ -155,6 +189,79 @@ function ToolOutputDisplay({ output, toolName }: { output: unknown; toolName: st
   )
 }
 
+// Renders agent text with two enhancements:
+// - Markdown images ![alt](url) → <img>
+// - Option lines "Label: A · B · C" → clickable buttons (one dimension at a time)
+function renderMessageText(text: string, onSend: (t: string) => void): React.ReactNode {
+  const imageRegex = /!\[([^\]]*)\]\((https?:\/\/[^)]+)\)/g
+  const nodes: React.ReactNode[] = []
+  let lastIndex = 0
+  let imgMatch: RegExpExecArray | null
+  let key = 0
+
+  while ((imgMatch = imageRegex.exec(text)) !== null) {
+    if (imgMatch.index > lastIndex) {
+      nodes.push(renderTextSegment(text.slice(lastIndex, imgMatch.index), onSend, key++))
+    }
+    nodes.push(
+      <img key={key++} src={imgMatch[2]} alt={imgMatch[1]}
+        className="rounded-md my-2 max-w-full max-h-48 object-cover" loading="lazy" />
+    )
+    lastIndex = imgMatch.index + imgMatch[0].length
+  }
+  if (lastIndex < text.length) {
+    nodes.push(renderTextSegment(text.slice(lastIndex), onSend, key++))
+  }
+  return <>{nodes}</>
+}
+
+function renderTextSegment(text: string, onSend: (t: string) => void, baseKey: number): React.ReactNode {
+  // Matches "Label: A · B · C" optionally followed by " — question text"
+  const optionLineRe = /^([A-Za-z][^:\n·]*?):\s*((?:[^·\n]+·){1,}[^·\n]+?)(?:\s*—[^\n]*)?\s*$/
+
+  type Seg = { type: "text"; content: string } | { type: "options"; label: string; items: string[] }
+  const segments: Seg[] = []
+
+  for (const line of text.split("\n")) {
+    const m = line.match(optionLineRe)
+    if (m) {
+      const items = m[2].split("·").map((s) => s.trim()).filter(Boolean)
+      if (items.length >= 2) {
+        segments.push({ type: "options", label: m[1].trim(), items })
+        continue
+      }
+    }
+    const last = segments[segments.length - 1]
+    if (last?.type === "text") {
+      last.content += "\n" + line
+    } else {
+      segments.push({ type: "text", content: line })
+    }
+  }
+
+  return (
+    <React.Fragment key={baseKey}>
+      {segments.map((seg, i) =>
+        seg.type === "text" ? (
+          <span key={i} className="whitespace-pre-wrap">{seg.content}</span>
+        ) : (
+          <div key={i} className="my-2">
+            <span className="text-sm text-muted-foreground">{seg.label}:</span>
+            <div className="flex flex-wrap gap-1 mt-1">
+              {seg.items.map((item) => (
+                <button key={item} onClick={() => onSend(item)}
+                  className="px-2 py-0.5 text-xs border rounded hover:bg-accent hover:text-accent-foreground hover:border-accent transition-colors">
+                  {item}
+                </button>
+              ))}
+            </div>
+          </div>
+        )
+      )}
+    </React.Fragment>
+  )
+}
+
 function isToolInvocationPart(part: unknown): part is ToolInvocationPart {
   return (
     typeof part === "object" &&
@@ -173,6 +280,7 @@ const SUGGESTED_QUERIES = [
 
 export function AgentChat() {
   const [input, setInput] = useState("")
+  const bottomRef = useRef<HTMLDivElement>(null)
   const { messages, sendMessage, status, toolInterrupt } =
     useInterruptions((handler) =>
       useChat({
@@ -197,6 +305,10 @@ export function AgentChat() {
     sendMessage({ text: input })
     setInput("")
   }
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" })
+  }, [messages, isLoading])
 
   const interruptIsTokenVault = toolInterrupt && TokenVaultInterrupt.isInterrupt(toolInterrupt)
   const interruptIsCIBAPending = toolInterrupt && AuthorizationPendingInterrupt.isInterrupt(toolInterrupt)
@@ -256,8 +368,11 @@ export function AgentChat() {
                       "text" in part
                     ) {
                       return (
-                        <div key={index} className="whitespace-pre-wrap text-sm leading-relaxed">
-                          {String((part as { text: unknown }).text)}
+                        <div key={index} className="text-sm leading-relaxed">
+                          {renderMessageText(
+                            String((part as { text: unknown }).text),
+                            (text) => { sendMessage({ text }); setInput("") },
+                          )}
                         </div>
                       )
                     }
@@ -342,6 +457,7 @@ export function AgentChat() {
             )}
           </div>
         )}
+          <div ref={bottomRef} />
       </ScrollArea>
 
       {/* Input */}

@@ -1,15 +1,23 @@
 import "server-only"
-import { DPoP, protectedResourceRequest, isDPoPNonceError } from "oauth4webapi"
+import { DPoP, protectedResourceRequest, isDPoPNonceError, allowInsecureRequests } from "oauth4webapi"
 import { auth0 } from "@/lib/auth0"
 import { getWebDpopKeyPair } from "@/lib/dpop"
-import type { Order, OrderItem, CartItem } from "@/lib/types"
+import type { Order, OrderItem } from "@/lib/types"
 
 export interface OrderWithItems extends Order {
   order_items: OrderItem[]
 }
 
 export interface CreateOrderInput {
-  items: CartItem[]
+  items: Array<{
+    product_id: string
+    product_name: string
+    product_sku: string
+    quantity: number
+    size?: string | null
+    color?: string | null
+    unit_price: number
+  }>
   shipping_address: {
     first_name: string
     last_name: string
@@ -71,6 +79,12 @@ async function callOrdersApi(
   const url = new URL(path, APP_BASE_URL)
   const headers = new Headers(init.headers)
 
+  const options: Parameters<typeof protectedResourceRequest>[5] = { DPoP: dpop }
+  if (url.protocol === "http:") {
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
+    options[allowInsecureRequests] = true
+  }
+
   const send = () =>
     protectedResourceRequest(
       accessToken,
@@ -78,7 +92,7 @@ async function callOrdersApi(
       url,
       headers,
       init.body,
-      { DPoP: dpop },
+      options,
     )
 
   try {

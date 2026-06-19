@@ -2,20 +2,45 @@ import "server-only"
 import { Auth0AI, getAccessTokenFromTokenVault } from "@auth0/ai-vercel"
 import type { AuthorizationDetails } from "@auth0/ai"
 
-import { auth0 } from "@/lib/auth0"
+import { auth0, ORDERS_AUDIENCE } from "@/lib/auth0"
+import { AccessTokenForConnectionError } from "@auth0/nextjs-auth0/errors"
+import type { TokenResponse } from "@auth0/ai"
 
-async function getRefreshToken(): Promise<string | undefined> {
+// auth0.getAccessTokenForConnection uses the same client that issued the
+// session refresh token, and handles DPoP internally — avoiding both the
+// mixed-client rejection and the need to send DPoP proofs manually.
+async function getGoogleConnectionToken(): Promise<TokenResponse | undefined> {
   if (!auth0) return undefined
-  const session = await auth0.getSession()
-  return session?.tokenSet?.refreshToken
+  try {
+    const result = await auth0.getAccessTokenForConnection({ connection: "google-oauth2" })
+    const expiresIn = result.expiresAt
+      ? Math.max(0, result.expiresAt - Math.floor(Date.now() / 1000))
+      : 3600
+    return {
+      access_token: result.token,
+      // getAccessTokenForConnection doesn't return scopes; use the known set
+      scope: "openid https://www.googleapis.com/auth/calendar.events",
+      expires_in: expiresIn,
+      id_token: "",
+    } satisfies TokenResponse
+  } catch (err) {
+    if (err instanceof AccessTokenForConnectionError) {
+      // No linked account, missing refresh token, or exchange failed.
+      // Return undefined so the SDK throws TokenVaultInterrupt → connect UI.
+      return undefined
+    }
+    throw err
+  }
 }
 
 const auth0AI = new Auth0AI()
 
 export const withCalendar = auth0AI.withTokenVault({
   connection: "google-oauth2",
-  scopes: ["openid", "https://www.googleapis.com/auth/calendar.events"],
-  refreshToken: getRefreshToken,
+  // offline_access tells Auth0 to request access_type=offline from Google so
+  // a refresh token is issued and stored in Token Vault.
+  scopes: ["openid", "offline_access", "https://www.googleapis.com/auth/calendar.events"],
+  accessToken: getGoogleConnectionToken,
 })
 
 export const getGoogleAccessToken = async () => getAccessTokenFromTokenVault()
@@ -70,7 +95,12 @@ export function createPurchaseApprovalWrapper(userSub: string) {
         },
       ]
     },
+    audience: ORDERS_AUDIENCE || undefined,
     scopes: ["openid"],
     requestedExpiry: 3600,
+    // Polling mode: SDK polls in the background until the user approves the
+    // email, then calls execute automatically. No interrupt is thrown and no
+    // persistent store is needed between requests.
+    onAuthorizationRequest: async () => {},
   })
 }

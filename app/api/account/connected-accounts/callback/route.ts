@@ -3,8 +3,8 @@ import { cookies } from "next/headers"
 import { auth0 } from "@/lib/auth0"
 import { completeConnectedAccount, MyAccountApiError } from "@/lib/auth0-myaccount"
 
-function redirectToAccount(request: NextRequest, params: Record<string, string>) {
-  const url = new URL("/account", request.nextUrl.origin)
+function redirectTo(request: NextRequest, base: string, params: Record<string, string>) {
+  const url = new URL(base, request.nextUrl.origin)
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v)
   return NextResponse.redirect(url)
 }
@@ -12,9 +12,9 @@ function redirectToAccount(request: NextRequest, params: Record<string, string>)
 export async function GET(request: NextRequest) {
   // Auth0 redirects here unauthenticated — validate the session before reading
   // anything sensitive from the cookie.
-  if (!auth0) return redirectToAccount(request, { ca_error: "Auth0 not configured" })
+  if (!auth0) return redirectTo(request, "/account", { ca_error: "Auth0 not configured" })
   const session = await auth0.getSession()
-  if (!session?.user) return redirectToAccount(request, { ca_error: "Session expired" })
+  if (!session?.user) return redirectTo(request, "/account", { ca_error: "Session expired" })
 
   const { searchParams } = new URL(request.url)
   const connectCode = searchParams.get("connect_code") ?? searchParams.get("code")
@@ -23,11 +23,11 @@ export async function GET(request: NextRequest) {
   const oauthErrorDesc = searchParams.get("error_description")
 
   if (oauthError) {
-    return redirectToAccount(request, { ca_error: oauthErrorDesc ?? oauthError })
+    return redirectTo(request, "/account", { ca_error: oauthErrorDesc ?? oauthError })
   }
 
   if (!connectCode || !returnedState) {
-    return redirectToAccount(request, { ca_error: "Missing connect_code or state" })
+    return redirectTo(request, "/account", { ca_error: "Missing connect_code or state" })
   }
 
   const jar = await cookies()
@@ -35,22 +35,25 @@ export async function GET(request: NextRequest) {
   jar.delete("ca_connect_session")
 
   if (!raw) {
-    return redirectToAccount(request, { ca_error: "Connect session expired or missing" })
+    return redirectTo(request, "/account", { ca_error: "Connect session expired or missing" })
   }
 
-  let stored: { authSession: string; state: string; redirectUri: string }
+  let stored: { authSession: string; state: string; redirectUri: string; returnTo?: string }
   try {
-    stored = JSON.parse(raw) as { authSession: string; state: string; redirectUri: string }
+    stored = JSON.parse(raw) as { authSession: string; state: string; redirectUri: string; returnTo?: string }
   } catch {
-    return redirectToAccount(request, { ca_error: "Malformed connect session" })
+    return redirectTo(request, "/account", { ca_error: "Malformed connect session" })
   }
+
+  // returnTo is set by /auth/connect (Token Vault popup flow); fall back to /account
+  const returnTo = stored.returnTo ?? "/account"
 
   if (stored.state !== returnedState) {
-    return redirectToAccount(request, { ca_error: "State mismatch — possible CSRF" })
+    return redirectTo(request, returnTo, { ca_error: "State mismatch — possible CSRF" })
   }
 
   if (!stored.redirectUri) {
-    return redirectToAccount(request, { ca_error: "Missing redirect URI in session" })
+    return redirectTo(request, returnTo, { ca_error: "Missing redirect URI in session" })
   }
 
   try {
@@ -59,7 +62,7 @@ export async function GET(request: NextRequest) {
       connectCode,
       redirectUri: stored.redirectUri,
     })
-    return redirectToAccount(request, { ca_connected: account.connection })
+    return redirectTo(request, returnTo, { ca_connected: account.connection })
   } catch (err) {
     const message =
       err instanceof MyAccountApiError
@@ -67,6 +70,6 @@ export async function GET(request: NextRequest) {
         : err instanceof Error
           ? err.message
           : "Unknown error"
-    return redirectToAccount(request, { ca_error: message })
+    return redirectTo(request, returnTo, { ca_error: message })
   }
 }

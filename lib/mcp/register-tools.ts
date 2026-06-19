@@ -125,6 +125,7 @@ export function registerTools(server: McpServer) {
               stock_quantity: p.stock_quantity,
               colors: p.colors,
               sizes: p.sizes,
+              image_url: p.images?.[0] ?? null,
             })),
           })
         } catch (error) {

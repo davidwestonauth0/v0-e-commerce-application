@@ -1,0 +1,132 @@
+import "server-only"
+import { createClient } from "@/lib/supabase/server"
+
+function generateOrderNumber(): string {
+  const timestamp = Date.now().toString(36).toUpperCase()
+  const random = Math.random().toString(36).substring(2, 6).toUpperCase()
+  return `ORD-${timestamp}-${random}`
+}
+
+export interface GuestOrderItem {
+  product_id: string
+  product_name: string
+  product_sku: string
+  quantity: number
+  size?: string | null
+  color?: string | null
+  unit_price: number
+}
+
+export interface GuestOrderInput {
+  email: string
+  items: GuestOrderItem[]
+  shipping_address: {
+    first_name: string
+    last_name: string
+    address_line1: string
+    address_line2?: string
+    city: string
+    state: string
+    postal_code: string
+    country: string
+  }
+}
+
+export interface GuestOrderResult {
+  order_number: string
+  guest_session_id: string
+  total: number
+}
+
+export async function createGuestOrder(input: GuestOrderInput): Promise<GuestOrderResult> {
+  const supabase = await createClient()
+  const guestSessionId = crypto.randomUUID()
+
+  const { data: customer, error: customerError } = await supabase
+    .from("customers")
+    .insert({
+      email: input.email,
+      first_name: input.shipping_address.first_name,
+      last_name: input.shipping_address.last_name,
+      is_guest: true,
+      guest_session_id: guestSessionId,
+    })
+    .select("id")
+    .single()
+
+  if (customerError || !customer) {
+    throw new Error(`Failed to create guest customer: ${customerError?.message}`)
+  }
+
+  const { data: address, error: addressError } = await supabase
+    .from("addresses")
+    .insert({
+      customer_id: customer.id,
+      type: "shipping",
+      ...input.shipping_address,
+    })
+    .select("id")
+    .single()
+
+  if (addressError || !address) {
+    throw new Error(`Failed to create address: ${addressError?.message}`)
+  }
+
+  const subtotal = input.items.reduce((sum, item) => sum + item.unit_price * item.quantity, 0)
+  const tax = subtotal * 0.2
+  const shipping_cost = subtotal >= 100 ? 0 : 4.99
+  const total = subtotal + tax + shipping_cost
+
+  const { data: order, error: orderError } = await supabase
+    .from("orders")
+    .insert({
+      order_number: generateOrderNumber(),
+      customer_id: customer.id,
+      status: "confirmed",
+      subtotal,
+      tax,
+      shipping_cost,
+      total,
+      shipping_address_id: address.id,
+      billing_address_id: address.id,
+      shipping_method: "standard",
+      payment_status: "paid",
+    })
+    .select("id, order_number")
+    .single()
+
+  if (orderError || !order) {
+    throw new Error(`Failed to create order: ${orderError?.message}`)
+  }
+
+  const orderItems = input.items.map((item) => ({
+    order_id: order.id,
+    product_id: item.product_id,
+    product_name: item.product_name,
+    product_sku: item.product_sku,
+    quantity: item.quantity,
+    size: item.size ?? null,
+    color: item.color ?? null,
+    unit_price: item.unit_price,
+    total_price: item.unit_price * item.quantity,
+  }))
+
+  const { error: itemsError } = await supabase.from("order_items").insert(orderItems)
+  if (itemsError) {
+    throw new Error(`Failed to create order items: ${itemsError.message}`)
+  }
+
+  // Decrement stock (best-effort — don't fail the order if this errors)
+  for (const item of input.items) {
+    try {
+      await supabase.rpc("decrement_stock", {
+        product_id: item.product_id,
+        quantity: item.quantity,
+      })
+    } catch {
+      // ignore
+    }
+  }
+
+  return { order_number: order.order_number, guest_session_id: guestSessionId, total }
+}

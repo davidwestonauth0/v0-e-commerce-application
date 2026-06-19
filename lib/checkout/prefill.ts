@@ -51,7 +51,7 @@ export interface CheckoutPrefill {
 // returns only what's asked for, so omitting orders:read here would silently
 // downgrade the session.
 const SESSION_SCOPE =
-  "openid profile email offline_access orders:read orders:write"
+  "openid profile email address offline_access orders:read orders:write"
 
 function emptyPrefill(): CheckoutPrefill {
   return {
@@ -80,10 +80,20 @@ export function prefillFromUser(user: User | null | undefined): CheckoutPrefill 
   if (!user) return emptyPrefill()
   const a = parseAddressClaim(user.address)
   const split = splitName(user.name)
-  const street = a?.street_address ?? a?.street ?? ""
-  const city = a?.locality ?? a?.city ?? ""
-  const state = a?.region ?? a?.county ?? ""
-  const postal = a?.postal_code ?? a?.postcode ?? ""
+
+  // Auth0 Action also sets individual flat claims alongside the address JSON —
+  // use them as fallbacks in case the address claim is absent or partially parsed.
+  const flatStreet = user.street as string | undefined
+  const flatCity = (user.city as string | undefined)
+  const flatCounty = user.county as string | undefined
+  const flatPostcode = user.postcode as string | undefined
+  const flatCountry = user.country as string | undefined
+
+  const street = a?.street_address ?? a?.street ?? flatStreet ?? ""
+  const city = a?.locality ?? a?.city ?? flatCity ?? ""
+  const state = a?.region ?? a?.county ?? flatCounty ?? ""
+  const postal = a?.postal_code ?? a?.postcode ?? flatPostcode ?? ""
+  const country = a?.country ?? flatCountry ?? "GB"
   return {
     email: user.email ?? "",
     first_name: (user.given_name as string | undefined) ?? split.first,
@@ -93,7 +103,7 @@ export function prefillFromUser(user: User | null | undefined): CheckoutPrefill 
     city,
     state,
     postal_code: postal,
-    country: a?.country ?? "GB",
+    country,
     hasAddressClaim: Boolean(street && city && postal),
   }
 }
@@ -124,6 +134,15 @@ export interface CheckoutFormSnapshot {
   country: string
 }
 
+export function buildGuestConfirmationUrl(orderNumber: string, email: string): string {
+  const params = new URLSearchParams({
+    order: orderNumber,
+    guest: "1",
+    email: base64UrlEncode(email),
+  })
+  return `/order-confirmation?${params.toString()}`
+}
+
 /**
  * Build a /auth/login URL that triggers Auth0's signup flow with the form data
  * carried as a custom `account_details` query parameter (base64url-encoded JSON).
@@ -148,6 +167,7 @@ export function buildSignupUrl(form: CheckoutFormSnapshot): string {
     scope: SESSION_SCOPE,
     account_details: accountDetails,
     returnTo: "/checkout",
+    correlation_id: crypto.randomUUID(),
   })
   if (form.email) {
     params.set("login_hint", form.email)
@@ -170,6 +190,7 @@ export function buildScopeUpgradeUrl(returnTo: string = "/checkout"): string {
     scope: SESSION_SCOPE,
     prompt_profile: "address",
     returnTo,
+    correlation_id: crypto.randomUUID(),
   })
   return `/auth/login?${params.toString()}`
 }

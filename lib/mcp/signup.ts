@@ -15,6 +15,7 @@ function getDomain(): string {
 export interface TokenResponse {
   access_token: string
   id_token?: string
+  refresh_token?: string
   token_type: string
   expires_in: number
   scope?: string
@@ -110,12 +111,16 @@ export async function startPasskeyRegistration(options: {
   name?: string
 }): Promise<PasskeyStartResponse> {
   const body: Record<string, unknown> = { client_id: getClientId() }
+  if (process.env.AUTH0_CLIENT_SECRET) body.client_secret = process.env.AUTH0_CLIENT_SECRET
   const profile: Record<string, string> = {}
   if (options.email) profile.email = options.email
   if (options.name) profile.name = options.name
   if (Object.keys(profile).length > 0) body.user_profile = profile
 
-  const res = await fetch(`https://${getDomain()}/passkey/register`, {
+  const url = `https://${getDomain()}/passkey/register`
+  console.log("[passkey/register] POST", url, "body:", JSON.stringify(body))
+
+  const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -127,6 +132,7 @@ export async function startPasskeyRegistration(options: {
       error_description?: string
       message?: string
     }
+    console.error("[passkey/register] failed:", res.status, JSON.stringify(err))
     throw new Error(
       err.error_description ??
         err.error ??
@@ -135,7 +141,9 @@ export async function startPasskeyRegistration(options: {
     )
   }
 
-  return res.json() as Promise<PasskeyStartResponse>
+  const data = await res.json() as PasskeyStartResponse
+  console.log("[passkey/register] ok, response keys:", Object.keys(data))
+  return data
 }
 
 // POST /oauth/token with the WebAuthn passkey grant — exchanges the browser's
@@ -145,6 +153,7 @@ export async function completePasskeyRegistration(options: {
   // The raw object returned by startRegistration() / navigator.credentials.create()
   // — pass it as-is; this function handles serialisation.
   authnResponse: unknown
+  scope?: string
 }): Promise<TokenResponse> {
   const body: Record<string, string> = {
     grant_type: "urn:okta:params:oauth:grant-type:webauthn",
@@ -154,7 +163,7 @@ export async function completePasskeyRegistration(options: {
       typeof options.authnResponse === "string"
         ? options.authnResponse
         : JSON.stringify(options.authnResponse),
-    scope: "openid profile email",
+    scope: options.scope ?? "openid profile email",
   }
   if (process.env.AUTH0_CLIENT_SECRET) body.client_secret = process.env.AUTH0_CLIENT_SECRET
   if (MCP_AUDIENCE) body.audience = MCP_AUDIENCE

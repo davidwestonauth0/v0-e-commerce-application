@@ -1,6 +1,8 @@
 import "server-only"
 import { AUTH0_DOMAIN } from "./config"
 
+const ORDERS_AUDIENCE = process.env.ORDERS_AUDIENCE || process.env.AUTH0_AUDIENCE || ""
+
 function getClientCredentials(): { clientId: string; clientSecret: string } {
   const clientId =
     process.env.CIBA_CLIENT_ID ??
@@ -45,9 +47,18 @@ export async function startCibaRequest(options: {
   const iss = `https://${domain}/`
   const loginHint = JSON.stringify({ format: "iss_sub", iss, sub: options.userSub })
 
-  // Max 64 chars; restricted to alphanumeric + +-_.,:#
+  // Max 64 chars; restricted to alphanumeric + +-_.,:#  (no parentheses)
   const bindingMessage =
-    `Approve: GBP ${options.total.toFixed(2)}, ${options.itemCount} item(s)`.slice(0, 64)
+    `Approve: GBP ${options.total.toFixed(2)}, ${options.itemCount} items`.slice(0, 64)
+
+  const authorizationDetails = JSON.stringify([
+    {
+      type: "purchase_order",
+      amount: { value: options.total, currency: "GBP" },
+      items_count: options.itemCount,
+      merchant: "MAISON Fashion Store",
+    },
+  ])
 
   const params = new URLSearchParams({
     client_id: clientId,
@@ -55,6 +66,8 @@ export async function startCibaRequest(options: {
     login_hint: loginHint,
     scope: "openid",
     binding_message: bindingMessage,
+    authorization_details: authorizationDetails,
+    audience: ORDERS_AUDIENCE,
     requested_expiry: "3600", // > 300 → email channel
   })
 

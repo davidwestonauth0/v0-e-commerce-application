@@ -126,5 +126,34 @@ export function stripUrlForHtu(url: string): string {
   return u.toString()
 }
 
+// POST to a token endpoint with a DPoP proof, retrying once if Auth0 demands
+// a nonce (indicated by a DPoP-Nonce response header on the first attempt).
+export async function fetchTokenWithDpop(
+  url: string,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  const hasDpopKeys = Boolean(
+    process.env.AUTH0_DPOP_PUBLIC_KEY && process.env.AUTH0_DPOP_PRIVATE_KEY,
+  )
+
+  const attempt = async (nonce?: string): Promise<Response> => {
+    const headers: Record<string, string> = { "Content-Type": "application/json" }
+    if (hasDpopKeys) {
+      const keyPair = await getWebDpopKeyPair()
+      headers["DPoP"] = await signDpopProof({ keyPair, htm: "POST", htu: url, nonce })
+    }
+    return fetch(url, { method: "POST", headers, body: JSON.stringify(body) })
+  }
+
+  const res = await attempt()
+  if (!res.ok) {
+    const nonce = res.headers.get("DPoP-Nonce")
+    if (nonce && hasDpopKeys) {
+      return attempt(nonce)
+    }
+  }
+  return res
+}
+
 export { calculateJwkThumbprint }
 export type { DpopKeyPair }

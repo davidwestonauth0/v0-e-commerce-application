@@ -1,5 +1,6 @@
 import "server-only"
 import { AUTH0_DOMAIN, MCP_AUDIENCE } from "./config"
+import { fetchTokenWithDpop } from "@/lib/dpop"
 
 function getClientId(): string {
   const clientId = process.env.AUTH0_CLIENT_ID ?? ""
@@ -83,11 +84,7 @@ export async function verifyPasswordlessOtp(options: {
   if (process.env.AUTH0_CLIENT_SECRET) body.client_secret = process.env.AUTH0_CLIENT_SECRET
   if (MCP_AUDIENCE) body.audience = MCP_AUDIENCE
 
-  const res = await fetch(`https://${getDomain()}/oauth/token`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  })
+  const res = await fetchTokenWithDpop(`https://${getDomain()}/oauth/token`, body)
 
   if (!res.ok) {
     const err = (await res.json().catch(() => ({}))) as {
@@ -184,11 +181,7 @@ export async function completePasskeyRegistration(options: {
   const bodyForLog = { ...body, authn_response: "<redacted>", client_secret: body.client_secret ? "<set>" : "<unset>" }
   console.log("[passkey/complete] POST /oauth/token body keys:", bodyForLog)
 
-  const res = await fetch(`https://${getDomain()}/oauth/token`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  })
+  const res = await fetchTokenWithDpop(`https://${getDomain()}/oauth/token`, body)
 
   if (!res.ok) {
     const err = (await res.json().catch(() => ({}))) as {

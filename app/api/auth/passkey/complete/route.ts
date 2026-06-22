@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { cookies } from "next/headers"
 import { completePasskeyRegistration } from "@/lib/mcp/signup"
 import { getDomain } from "@/lib/auth0"
+import { fetchTokenWithDpop } from "@/lib/dpop"
 
 async function sha256Base64Url(value: string): Promise<string> {
   const data = new TextEncoder().encode(value)
@@ -69,17 +70,13 @@ export async function POST(request: NextRequest) {
     const codeChallenge = await sha256Base64Url(codeVerifier)
     const domain = getDomain()
 
-    const sttRes = await fetch(`https://${domain}/oauth/token`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        grant_type: "urn:auth0:params:oauth:grant-type:session-transfer",
-        client_id: process.env.AUTH0_CLIENT_ID ?? "",
-        client_secret: process.env.AUTH0_CLIENT_SECRET ?? "",
-        refresh_token: tokens.refresh_token,
-        code_challenge: codeChallenge,
-        code_challenge_method: "S256",
-      }),
+    const sttRes = await fetchTokenWithDpop(`https://${domain}/oauth/token`, {
+      grant_type: "urn:auth0:params:oauth:grant-type:session-transfer",
+      client_id: process.env.AUTH0_CLIENT_ID ?? "",
+      client_secret: process.env.AUTH0_CLIENT_SECRET ?? "",
+      refresh_token: tokens.refresh_token,
+      code_challenge: codeChallenge,
+      code_challenge_method: "S256",
     })
 
     if (!sttRes.ok) {

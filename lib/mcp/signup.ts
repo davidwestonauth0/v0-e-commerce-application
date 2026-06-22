@@ -178,7 +178,8 @@ export async function completePasskeyRegistration(options: {
     scope: options.scope ?? "openid profile email",
   }
   if (process.env.AUTH0_CLIENT_SECRET) body.client_secret = process.env.AUTH0_CLIENT_SECRET
-  if (MCP_AUDIENCE) body.audience = MCP_AUDIENCE
+  // Do NOT include audience — Auth0's WebAuthn grant rejects requests that
+  // carry a resource indicator, returning invalid_grant / "Invalid passkey".
 
   const bodyForLog = { ...body, authn_response: "<redacted>", client_secret: body.client_secret ? "<set>" : "<unset>" }
   console.log("[passkey/complete] POST /oauth/token body keys:", bodyForLog)

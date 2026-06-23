@@ -71,10 +71,11 @@ export async function POST(request: NextRequest) {
     const domain = getDomain()
 
     const sttRes = await fetchTokenWithDpop(`https://${domain}/oauth/token`, {
-      grant_type: "urn:auth0:params:oauth:grant-type:session-transfer",
+      grant_type: "refresh_token",
       client_id: process.env.AUTH0_CLIENT_ID ?? "",
       client_secret: process.env.AUTH0_CLIENT_SECRET ?? "",
       refresh_token: tokens.refresh_token,
+      audience: `urn:${domain}:session_transfer`,
       code_challenge: codeChallenge,
       code_challenge_method: "S256",
     })
@@ -91,8 +92,8 @@ export async function POST(request: NextRequest) {
       })
     }
 
-    const sttBody = (await sttRes.json()) as { session_transfer_token?: string }
-    const sessionTransferToken = sttBody.session_transfer_token
+    const sttBody = (await sttRes.json()) as { access_token?: string }
+    const sessionTransferToken = sttBody.access_token
 
     if (!sessionTransferToken) {
       return NextResponse.json({ error: "No session_transfer_token in response" }, { status: 500 })

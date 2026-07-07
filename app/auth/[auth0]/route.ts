@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { auth0 } from "@/lib/auth0"
+import { LOCALE_COOKIE, isSupportedLocale, resolveLocaleFromAcceptLanguage } from "@/lib/i18n"
 
 // Injects a fresh correlation_id into /auth/login requests that don't already
 // carry one, so every Auth0 redirect is traceable in tenant logs via
@@ -9,6 +10,23 @@ function withCorrelationId(request: NextRequest): NextRequest {
   if (request.nextUrl.searchParams.has("correlation_id")) return request
   const url = request.nextUrl.clone()
   url.searchParams.set("correlation_id", crypto.randomUUID())
+  return new NextRequest(url, request)
+}
+
+// Injects ui_locales into /auth/login requests that don't already carry one,
+// so the Universal Login page renders in the visitor's chosen language.
+// Prefers the NEXT_LOCALE cookie set by the site's language picker, falling
+// back to the browser's Accept-Language header for visitors who haven't
+// picked a language yet.
+function withUiLocales(request: NextRequest): NextRequest {
+  if (request.nextUrl.pathname !== "/auth/login") return request
+  if (request.nextUrl.searchParams.has("ui_locales")) return request
+  const cookieLocale = request.cookies.get(LOCALE_COOKIE)?.value
+  const locale = isSupportedLocale(cookieLocale)
+    ? cookieLocale
+    : resolveLocaleFromAcceptLanguage(request.headers.get("accept-language"))
+  const url = request.nextUrl.clone()
+  url.searchParams.set("ui_locales", locale)
   return new NextRequest(url, request)
 }
 
@@ -37,12 +55,12 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(errorUrl)
   }
 
-  return auth0.middleware(withCorrelationId(request))
+  return auth0.middleware(withUiLocales(withCorrelationId(request)))
 }
 
 export async function POST(request: NextRequest) {
   if (!auth0) {
     return new NextResponse("Auth0 is not configured.", { status: 503 })
   }
-  return auth0.middleware(withCorrelationId(request))
+  return auth0.middleware(withUiLocales(withCorrelationId(request)))
 }

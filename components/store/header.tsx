@@ -8,12 +8,15 @@ import { Sheet, SheetContent, SheetTrigger, SheetTitle } from "@/components/ui/s
 import { useCart } from "@/lib/cart-context"
 import { useState } from "react"
 import { useRouter } from "next/navigation"
+import { LanguagePicker } from "@/components/store/language-picker"
+import type { LocaleCode } from "@/lib/i18n"
 
 interface HeaderProps {
   user?: {
     name?: string | null
     email?: string | null
   } | null
+  initialLocale: LocaleCode
 }
 
 const categories = [
@@ -25,7 +28,7 @@ const categories = [
   { name: "Accessories", href: "/shop?category=accessories" },
 ]
 
-export function Header({ user }: HeaderProps) {
+export function Header({ user, initialLocale }: HeaderProps) {
   const { itemCount } = useCart()
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
@@ -65,6 +68,9 @@ export function Header({ user }: HeaderProps) {
                     {category.name}
                   </Link>
                 ))}
+                <div className="mt-4">
+                  <LanguagePicker initialLocale={initialLocale} />
+                </div>
               </nav>
             </SheetContent>
           </Sheet>
@@ -89,6 +95,11 @@ export function Header({ user }: HeaderProps) {
 
           {/* Actions */}
           <div className="flex items-center gap-2">
+            {/* Language */}
+            <div className="hidden sm:block">
+              <LanguagePicker initialLocale={initialLocale} />
+            </div>
+
             {/* Search */}
             {searchOpen ? (
               <form onSubmit={handleSearch} className="flex items-center gap-2">

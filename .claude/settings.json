@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git stash *)",
+      "Bash(npx tsc *)",
+      "Bash(pkill -f \"next dev\")",
+      "Bash(cd /Users/david.weston/Documents/next-acul && cat src/screens/LoginPassword/index.tsx 2>/dev/null | head -80)",
+      "Read(//Users/david.weston/Documents/next-acul/**)",
+      "Bash(cd /Users/david.weston/Documents/next-acul && grep -rniE \"language|locale|changeLanguage|ui_locales|i18n\" src package.json README.md 2>/dev/null | grep -v node_modules)",
+      "Bash(cd /Users/david.weston/Documents/next-acul && cat src/App.tsx)"
+    ]
+  }
+}

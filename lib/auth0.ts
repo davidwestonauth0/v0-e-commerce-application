@@ -33,7 +33,6 @@ export const auth0 = isAuth0Configured
       authorizationParameters: {
         audience: ORDERS_AUDIENCE || undefined,
         scope: "openid profile email offline_access orders:read orders:write",
-        ui_locales: "de",
       },
       async onCallback(error, ctx) {
         const base = ctx.appBaseUrl || appBaseUrl

@@ -4,6 +4,7 @@ import { Header } from "@/components/store/header"
 import { Footer } from "@/components/store/footer"
 import { CartProvider } from "@/lib/cart-context"
 import { AgentDialog } from "@/components/agent/AgentDialog"
+import { SessionRefresher } from "@/components/store/session-refresher"
 import { LOCALE_COOKIE, isSupportedLocale, resolveLocaleFromAcceptLanguage } from "@/lib/i18n"
 
 export default async function StoreLayout({
@@ -20,6 +21,7 @@ export default async function StoreLayout({
 
   return (
     <CartProvider>
+      <SessionRefresher />
       <div className="flex min-h-screen flex-col">
         <Header user={user} initialLocale={initialLocale} />
         <main className="flex-1">{children}</main>

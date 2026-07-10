@@ -34,7 +34,7 @@ export const auth0 = isAuth0Configured
       sessionStore: authSessionStore,
       authorizationParameters: {
         audience: ORDERS_AUDIENCE || undefined,
-        scope: "openid profile email online_access orders:read orders:write",
+        scope: "openid profile email offline_access orders:read orders:write",
       },
       async onCallback(error, ctx) {
         const base = ctx.appBaseUrl || appBaseUrl

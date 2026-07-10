@@ -7,7 +7,15 @@
       "Bash(cd /Users/david.weston/Documents/next-acul && cat src/screens/LoginPassword/index.tsx 2>/dev/null | head -80)",
       "Read(//Users/david.weston/Documents/next-acul/**)",
       "Bash(cd /Users/david.weston/Documents/next-acul && grep -rniE \"language|locale|changeLanguage|ui_locales|i18n\" src package.json README.md 2>/dev/null | grep -v node_modules)",
-      "Bash(cd /Users/david.weston/Documents/next-acul && cat src/App.tsx)"
+      "Bash(cd /Users/david.weston/Documents/next-acul && cat src/App.tsx)",
+      "Bash(cd /Users/david.weston/Documents/next-acul && cat src/components/TopBanner.tsx)",
+      "Bash(cd /tmp/acul-check && grep -n -B3 -A10 \"changeLanguage\" node_modules/@auth0/auth0-acul-js/dist/types/interfaces/models/base-context.d.ts *)",
+      "Read(//private/tmp/acul-check/**)",
+      "Bash(npm run *)"
+    ],
+    "additionalDirectories": [
+      "/Users/david.weston/Documents/next-acul/src/components/ui",
+      "/Users/david.weston/Documents/next-acul/src/components/mfa"
     ]
   }
 }

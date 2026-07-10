@@ -1,5 +1,6 @@
 import { Auth0Client } from "@auth0/nextjs-auth0/server"
 import { NextResponse } from "next/server"
+import { authSessionStore } from "@/lib/auth0-session-store"
 
 export function getDomain(): string {
   const issuerUrl = process.env.AUTH0_ISSUER_BASE_URL || process.env.AUTH0_DOMAIN || ''
@@ -30,9 +31,10 @@ export const auth0 = isAuth0Configured
       secret,
       useDPoP,
       enableTelemetry: false,
+      sessionStore: authSessionStore,
       authorizationParameters: {
         audience: ORDERS_AUDIENCE || undefined,
-        scope: "openid profile email offline_access orders:read orders:write",
+        scope: "openid profile email online_access orders:read orders:write",
       },
       async onCallback(error, ctx) {
         const base = ctx.appBaseUrl || appBaseUrl

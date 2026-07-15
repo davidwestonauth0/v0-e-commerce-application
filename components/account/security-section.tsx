@@ -20,6 +20,7 @@ import {
 import type { AuthenticationMethod } from "@/lib/auth0-myaccount"
 import { TotpEnrollmentDialog } from "@/components/account/totp-enrollment-dialog"
 import { PasskeyEnrollmentButton } from "@/components/account/passkey-enrollment-button"
+import { PhoneEnrollmentDialog } from "@/components/account/phone-enrollment-dialog"
 
 interface SecuritySectionProps {
   methods: AuthenticationMethod[]
@@ -81,6 +82,7 @@ export function SecuritySection({ methods, error }: SecuritySectionProps) {
           <div className="flex items-center gap-2">
             <PasskeyEnrollmentButton />
             <TotpEnrollmentDialog />
+            <PhoneEnrollmentDialog />
           </div>
         )}
       </div>

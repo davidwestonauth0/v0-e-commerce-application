@@ -231,7 +231,7 @@ export async function deleteAuthenticationMethod(id: string): Promise<void> {
   }
 }
 
-export type EnrollmentType = "totp" | "passkey"
+export type EnrollmentType = "totp" | "passkey" | "phone"
 
 export interface EnrollResponse {
   id: string
@@ -251,7 +251,12 @@ export type VerifyBody =
   | { auth_session?: string; authn_response: unknown }
 
 export async function enrollAuthenticationMethod(
-  input: { type: EnrollmentType; name?: string },
+  input: {
+    type: EnrollmentType
+    name?: string
+    phone_number?: string
+    preferred_authentication_method?: "sms" | "voice"
+  },
 ): Promise<EnrollResponse> {
   const res = await callMyAccountApi("/authentication-methods", {
     method: "POST",

@@ -9,7 +9,7 @@ import {
   type EnrollmentType,
 } from "@/lib/auth0-myaccount"
 
-const ALLOWED_TYPES: EnrollmentType[] = ["totp", "passkey"]
+const ALLOWED_TYPES: EnrollmentType[] = ["totp", "passkey", "phone"]
 
 async function requireSession() {
   if (!auth0) {
@@ -40,7 +40,14 @@ export async function POST(request: NextRequest) {
   const { error } = await requireSession()
   if (error) return error
 
-  let body: { type?: string; name?: string; authn_response?: unknown; auth_session?: string }
+  let body: {
+    type?: string
+    name?: string
+    authn_response?: unknown
+    auth_session?: string
+    phone_number?: string
+    preferred_authentication_method?: string
+  }
   try {
     body = (await request.json()) as typeof body
   } catch {
@@ -75,8 +82,18 @@ export async function POST(request: NextRequest) {
     )
   }
 
+  if (type === "phone" && !body.phone_number) {
+    return NextResponse.json({ error: "phone_number is required" }, { status: 400 })
+  }
+
   try {
-    const data = await enrollAuthenticationMethod({ type, name: body.name })
+    const data = await enrollAuthenticationMethod({
+      type,
+      name: body.name,
+      phone_number: body.phone_number,
+      preferred_authentication_method:
+        body.preferred_authentication_method === "voice" ? "voice" : "sms",
+    })
     return NextResponse.json({ data })
   } catch (err) {
     const status = err instanceof MyAccountApiError && err.status ? err.status : 500

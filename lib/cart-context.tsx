@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from "react"
 import type { CartItem } from "./types"
+import { syncAnonymousSession } from "./anon-session-client"
 
 interface CartContextType {
   items: CartItem[]
@@ -39,6 +40,24 @@ export function CartProvider({ children }: { children: ReactNode }) {
     if (isLoaded) {
       localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(items))
     }
+  }, [items, isLoaded])
+
+  // Mirror the cart into the guest's Auth0 anonymous session as metadata, so
+  // it's available for personalization at signup/login (event.anonymous_session
+  // in a post-login Action). Debounced and batched — Auth0's guidance is to
+  // avoid updating anonymous session metadata on every change.
+  useEffect(() => {
+    if (!isLoaded) return
+    const timeout = setTimeout(() => {
+      syncAnonymousSession({
+        // Auth0's anonymous session metadata only accepts string values,
+        // not nested JSON (confirmed live: "data/metadata/cart must be string").
+        cart: JSON.stringify(
+          items.map((item) => ({ product_id: item.product_id, quantity: item.quantity })),
+        ),
+      })
+    }, 2000)
+    return () => clearTimeout(timeout)
   }, [items, isLoaded])
 
   const addItem = useCallback((item: CartItem) => {

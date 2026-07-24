@@ -58,9 +58,17 @@ export function getStoredAnonymousAccessToken(): string | null {
   return window.localStorage.getItem(ANON_ACCESS_TOKEN_STORAGE_KEY)
 }
 
-// Creates a new anonymous session, or continues the existing one (by sending
-// its session_token) while updating its metadata. Metadata values must be
-// strings — confirmed live against Auth0 ("data/metadata/cart must be string").
+// Creates a new anonymous session, or continues the existing one, optionally
+// updating its metadata. Metadata values must be strings — confirmed live
+// against Auth0 ("data/metadata/cart must be string").
+//
+// Deliberately never sends session_token together with metadata — confirmed
+// live that Auth0 rejects that combination ("metadata cannot be provided
+// when session_token is present"). Session continuity for metadata-bearing
+// calls instead relies on Auth0's own-domain cookie (sent via
+// credentials: "include"), which is also how the docs describe cookie-based
+// continuation working ("no extra code needed"). session_token is only sent
+// when there's no metadata to write, as a plain refresh.
 export async function syncAnonymousSession(metadata?: Record<string, string>): Promise<void> {
   const domain = getDomain()
   const clientId = getClientId()
@@ -71,9 +79,12 @@ export async function syncAnonymousSession(metadata?: Record<string, string>): P
     audience: getAudience() || undefined,
     scope: ANON_SESSION_SCOPE,
   }
-  const existingToken = getStoredAnonymousSessionToken()
-  if (existingToken) body.session_token = existingToken
-  if (metadata) body.metadata = metadata
+  if (metadata) {
+    body.metadata = metadata
+  } else {
+    const existingToken = getStoredAnonymousSessionToken()
+    if (existingToken) body.session_token = existingToken
+  }
 
   try {
     const res = await fetch(`https://${domain}/anonymous/token`, {

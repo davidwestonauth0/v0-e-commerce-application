@@ -16,6 +16,13 @@
 // further live verification.
 
 const ANON_SESSION_STORAGE_KEY = "auth0_anon_session_token"
+const ANON_ACCESS_TOKEN_STORAGE_KEY = "auth0_anon_access_token"
+
+// Requests an access token scoped for the orders API, mirroring the audience
+// and (read-only subset of the) scope lib/auth0.ts uses for authenticated
+// checkout — so a guest's anon access_token can call the same /api/orders
+// resource server once guest checkout is wired to use it.
+const ANON_SESSION_SCOPE = "orders:read orders:write"
 
 function getDomain(): string {
   return (process.env.NEXT_PUBLIC_AUTH0_DOMAIN || "").replace(/^https?:\/\//, "").replace(/\/+$/, "")
@@ -23,6 +30,13 @@ function getDomain(): string {
 
 function getClientId(): string {
   return process.env.NEXT_PUBLIC_AUTH0_ANONYMOUS_CLIENT_ID || ""
+}
+
+function getAudience(): string {
+  // Exposed to the client bundle under this same name via next.config.mjs's
+  // `env` field (not NEXT_PUBLIC_-prefixed — it's the existing server-side
+  // var name, just made available client-side too).
+  return process.env.ORDERS_AUDIENCE || ""
 }
 
 export function getStoredAnonymousSessionToken(): string | null {
@@ -33,6 +47,15 @@ export function getStoredAnonymousSessionToken(): string | null {
 export function clearAnonymousSessionToken(): void {
   if (typeof window === "undefined") return
   window.localStorage.removeItem(ANON_SESSION_STORAGE_KEY)
+  window.localStorage.removeItem(ANON_ACCESS_TOKEN_STORAGE_KEY)
+}
+
+// The orders-scoped access token for the current anonymous session, if any
+// (requires NEXT_PUBLIC_ORDERS_AUDIENCE to be set). Short-lived — callers
+// should treat a missing/expired token as "call syncAnonymousSession again".
+export function getStoredAnonymousAccessToken(): string | null {
+  if (typeof window === "undefined") return null
+  return window.localStorage.getItem(ANON_ACCESS_TOKEN_STORAGE_KEY)
 }
 
 // Creates a new anonymous session, or continues the existing one (by sending
@@ -43,7 +66,11 @@ export async function syncAnonymousSession(metadata?: Record<string, string>): P
   const clientId = getClientId()
   if (!domain || !clientId) return
 
-  const body: Record<string, unknown> = { client_id: clientId }
+  const body: Record<string, unknown> = {
+    client_id: clientId,
+    audience: getAudience() || undefined,
+    scope: ANON_SESSION_SCOPE,
+  }
   const existingToken = getStoredAnonymousSessionToken()
   if (existingToken) body.session_token = existingToken
   if (metadata) body.metadata = metadata
@@ -56,9 +83,12 @@ export async function syncAnonymousSession(metadata?: Record<string, string>): P
       body: JSON.stringify(body),
     })
     if (!res.ok) return
-    const data = (await res.json()) as { session_token?: string }
+    const data = (await res.json()) as { session_token?: string; access_token?: string }
     if (data.session_token) {
       window.localStorage.setItem(ANON_SESSION_STORAGE_KEY, data.session_token)
+    }
+    if (data.access_token) {
+      window.localStorage.setItem(ANON_ACCESS_TOKEN_STORAGE_KEY, data.access_token)
     }
   } catch {
     // Best-effort — personalization metadata, not required for the cart to work.

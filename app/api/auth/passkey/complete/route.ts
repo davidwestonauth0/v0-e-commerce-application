@@ -1,23 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { cookies } from "next/headers"
 import { completePasskeyRegistration } from "@/lib/mcp/signup"
-import { getDomain } from "@/lib/auth0"
-import { fetchTokenWithDpop } from "@/lib/dpop"
-
-async function sha256Base64Url(value: string): Promise<string> {
-  const data = new TextEncoder().encode(value)
-  const digest = await crypto.subtle.digest("SHA-256", data)
-  let binary = ""
-  for (const b of new Uint8Array(digest)) binary += String.fromCharCode(b)
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
-}
-
-function generateCodeVerifier(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(32))
-  let binary = ""
-  for (const b of bytes) binary += String.fromCharCode(b)
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
-}
+import { bridgeRefreshTokenToSessionUrl, SessionBridgeError } from "@/lib/auth0-session-bridge"
 
 export async function POST(request: NextRequest) {
   let body: { auth_session?: string; authn_response?: unknown; return_to?: string }
@@ -66,46 +50,20 @@ export async function POST(request: NextRequest) {
 
     // Exchange the refresh token for a session transfer token using PKCE so
     // Auth0 can establish a web session without a second passkey gesture.
-    const codeVerifier = generateCodeVerifier()
-    const codeChallenge = await sha256Base64Url(codeVerifier)
-    const domain = getDomain()
-
-    const sttRes = await fetchTokenWithDpop(`https://${domain}/oauth/token`, {
-      grant_type: "refresh_token",
-      client_id: process.env.AUTH0_CLIENT_ID ?? "",
-      client_secret: process.env.AUTH0_CLIENT_SECRET ?? "",
-      refresh_token: tokens.refresh_token,
-      audience: `urn:${domain}:session_transfer`,
-      code_challenge: codeChallenge,
-      code_challenge_method: "S256",
-    })
-
-    if (!sttRes.ok) {
-      const err = (await sttRes.json().catch(() => ({}))) as { error?: string; error_description?: string }
-      console.warn("[passkey/complete] session transfer grant failed:", err)
+    const returnTo = body.return_to ?? claimUrl
+    try {
+      const redirect_url = await bridgeRefreshTokenToSessionUrl(tokens.refresh_token, returnTo)
+      return NextResponse.json({ redirect_url })
+    } catch (err) {
+      if (!(err instanceof SessionBridgeError)) throw err
+      console.warn("[passkey/complete] session transfer grant failed:", err.message)
       // Graceful fallback: redirect via prompt=none with id_token_hint
-      const returnTo = body.return_to ?? claimUrl
       const params = new URLSearchParams({ returnTo, prompt: "none" })
       if (tokens.id_token) params.set("id_token_hint", tokens.id_token)
       return NextResponse.json({
         redirect_url: `/api/auth/passkey/session?${params.toString()}`,
       })
     }
-
-    const sttBody = (await sttRes.json()) as { access_token?: string }
-    const sessionTransferToken = sttBody.access_token
-
-    if (!sessionTransferToken) {
-      return NextResponse.json({ error: "No session_transfer_token in response" }, { status: 500 })
-    }
-
-    const returnTo = body.return_to ?? claimUrl
-    const params = new URLSearchParams({
-      stt: sessionTransferToken,
-      cv: codeVerifier,
-      returnTo,
-    })
-    return NextResponse.json({ redirect_url: `/api/auth/passkey/session?${params.toString()}` })
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to complete passkey registration"
     return NextResponse.json({ error: message }, { status: 500 })

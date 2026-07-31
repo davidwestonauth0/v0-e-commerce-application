@@ -50,7 +50,7 @@ export interface CheckoutPrefill {
 // scope-upgrade redirect doesn't drop scopes the session already has — Auth0
 // returns only what's asked for, so omitting orders:read here would silently
 // downgrade the session.
-const SESSION_SCOPE =
+export const SESSION_SCOPE =
   "openid profile email address offline_access orders:read orders:write"
 
 function emptyPrefill(): CheckoutPrefill {
@@ -189,6 +189,22 @@ export function buildScopeUpgradeUrl(returnTo: string = "/checkout"): string {
   const params = new URLSearchParams({
     scope: SESSION_SCOPE,
     prompt_profile: "address",
+    returnTo,
+    correlation_id: crypto.randomUUID(),
+  })
+  return `/auth/login?${params.toString()}`
+}
+
+/**
+ * Build a /auth/login URL requesting the `update:address` sensitive scope,
+ * to trigger genuine step-up MFA (via a tenant-side Action keyed off this
+ * scope — see auth0-actions/post-login-stepup-address.js) rather than the
+ * progressive-profiling flow buildScopeUpgradeUrl triggers. No prompt_profile
+ * — this is a real interactive re-auth, not a profile-collection step.
+ */
+export function buildAddressStepUpUrl(returnTo: string = "/account"): string {
+  const params = new URLSearchParams({
+    scope: `${SESSION_SCOPE} update:address`,
     returnTo,
     correlation_id: crypto.randomUUID(),
   })

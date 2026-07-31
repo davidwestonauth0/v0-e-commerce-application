@@ -115,7 +115,8 @@ export async function startPasskeyRegistration(options: {
   if (Object.keys(profile).length > 0) body.user_profile = profile
 
   const url = `https://${getDomain()}/passkey/register`
-  console.log("[passkey/register] POST", url, "body:", JSON.stringify(body))
+  const bodyForLog = { ...body, client_secret: body.client_secret ? "<set>" : "<unset>" }
+  console.log("[passkey/register] POST", url, "body:", JSON.stringify(bodyForLog))
 
   const res = await fetch(url, {
     method: "POST",

@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation"
 import Link from "next/link"
-import { auth0, isAuth0Configured } from "@/lib/auth0"
+import { auth0, isAuth0Configured, ORDERS_AUDIENCE } from "@/lib/auth0"
 import {
   listAuthenticationMethods,
   listConnections,
@@ -13,6 +13,8 @@ import {
   listOrdersForCurrentUser,
   type OrderWithItems,
 } from "@/lib/api/orders-client"
+import { prefillFromUser, buildAddressStepUpUrl, SESSION_SCOPE } from "@/lib/checkout/prefill"
+import { AddressForm } from "@/components/account/address-form"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { SecuritySection } from "@/components/account/security-section"
@@ -53,9 +55,27 @@ export default async function AccountPage() {
   }
   
   if (!session?.user) {
-    redirect("/auth/login")
+    redirect("/auth/login?returnTo=/account")
   }
-  
+
+  // Sensitive-scope step-up: the whole account page requires update:address —
+  // its presence in a freshly-requested access token is the proof MFA was
+  // completed (see auth0-actions/post-login-stepup-address.js).
+  let hasStepUpScope = false
+  try {
+    const result = await auth0.getAccessToken({
+      audience: ORDERS_AUDIENCE || undefined,
+      scope: `${SESSION_SCOPE} update:address`,
+      refresh: true,
+    })
+    hasStepUpScope = Boolean(result.scope?.split(" ").includes("update:address"))
+  } catch {
+    hasStepUpScope = false
+  }
+  if (!hasStepUpScope) {
+    redirect(buildAddressStepUpUrl("/account"))
+  }
+
   let orders: OrderWithItems[] = []
   let ordersError: string | null = null
   try {
@@ -186,6 +206,11 @@ export default async function AccountPage() {
                 ))}
               </div>
             )}
+          </section>
+
+          <section>
+            <h2 className="text-xl font-semibold mb-4">Delivery address</h2>
+            <AddressForm initial={prefillFromUser(session.user)} />
           </section>
 
           <SecuritySection methods={authMethods} error={authMethodsError} />

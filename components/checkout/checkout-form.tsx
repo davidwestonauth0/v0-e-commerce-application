@@ -1,9 +1,10 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
 import Image from "next/image"
 import Link from "next/link"
+import { startAuthentication } from "@simplewebauthn/browser"
 import type { User } from "@auth0/nextjs-auth0/types"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -51,6 +52,69 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
   const handleChange = (field: string, value: string) => {
     setFormData((prev) => ({ ...prev, [field]: value }))
   }
+
+  // Silently check whether this browser already has a passkey for this site
+  // (discoverable credential — no username needed) and offer it via the
+  // browser's native autofill UI on the email field below. Passive
+  // enhancement only: any failure (unsupported, no passkey, user dismissed
+  // the prompt) is swallowed and the guest form remains fully usable.
+  useEffect(() => {
+    if (isLoggedIn) return
+    if (typeof window === "undefined") return
+
+    const pkCredential = window.PublicKeyCredential as unknown as {
+      isConditionalMediationAvailable?: () => Promise<boolean>
+    }
+    if (typeof pkCredential?.isConditionalMediationAvailable !== "function") return
+    const checkConditionalMediationAvailable: () => Promise<boolean> =
+      pkCredential.isConditionalMediationAvailable
+
+    let isMounted = true
+
+    async function attemptPasskeyLogin() {
+      try {
+        const available = await checkConditionalMediationAvailable()
+        if (!available || !isMounted) return
+
+        const startRes = await fetch("/api/auth/passkey/login/start", { method: "POST" })
+        const startBody = (await startRes.json()) as {
+          data?: { auth_session: string; authn_params_public_key: unknown }
+          error?: string
+        }
+        if (!startRes.ok || !startBody.data || !isMounted) return
+
+        const credential = await startAuthentication({
+          optionsJSON: startBody.data.authn_params_public_key as Parameters<
+            typeof startAuthentication
+          >[0]["optionsJSON"],
+          useBrowserAutofill: true,
+        })
+        if (!isMounted) return
+
+        const completeRes = await fetch("/api/auth/passkey/login/complete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            auth_session: startBody.data.auth_session,
+            authn_response: credential,
+            return_to: "/checkout",
+          }),
+        })
+        const completeBody = (await completeRes.json()) as { redirect_url?: string }
+        if (!completeRes.ok || !completeBody.redirect_url || !isMounted) return
+
+        window.location.assign(completeBody.redirect_url)
+      } catch {
+        // No passkey chosen, unsupported, or cancelled — nothing to do.
+      }
+    }
+
+    attemptPasskeyLogin()
+
+    return () => {
+      isMounted = false
+    }
+  }, [isLoggedIn])
 
   function redirectForStepUp() {
     window.location.assign(buildScopeUpgradeUrl("/checkout"))
@@ -201,6 +265,7 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
                 onChange={(e) => handleChange("email", e.target.value)}
                 placeholder="your@email.com"
                 disabled={isLoggedIn}
+                autoComplete="username webauthn"
               />
               {isLoggedIn && (
                 <p className="text-xs text-muted-foreground">

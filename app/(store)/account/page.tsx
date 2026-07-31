@@ -59,14 +59,18 @@ export default async function AccountPage() {
   }
 
   // Sensitive-scope step-up: the whole account page requires update:address —
-  // its presence in a freshly-requested access token is the proof MFA was
-  // completed (see auth0-actions/post-login-stepup-address.js).
+  // its presence in the session's access token is the proof MFA was completed
+  // (see auth0-actions/post-login-stepup-address.js). Deliberately NOT
+  // refresh: true — right after the step-up redirect completes, the session
+  // already holds a fresh token bearing the scope; forcing a refresh here
+  // discards it and requests a new one via a refresh_token grant, which our
+  // Action's allowRememberBrowser: false rejects with mfa_required every
+  // time, looping forever. Only force a refresh if there's no cached scope.
   let hasStepUpScope = false
   try {
     const result = await auth0.getAccessToken({
       audience: ORDERS_AUDIENCE || undefined,
       scope: `${SESSION_SCOPE} update:address`,
-      refresh: true,
     })
     hasStepUpScope = Boolean(result.scope?.split(" ").includes("update:address"))
   } catch {

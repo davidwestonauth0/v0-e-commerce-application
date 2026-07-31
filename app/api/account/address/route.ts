@@ -15,12 +15,12 @@ export async function POST(request: NextRequest) {
 
   // Re-verify the sensitive scope server-side — the page-level gate is not
   // sufficient on its own, same reasoning as requireScope on the Orders API.
+  // No refresh: true here either — see the comment in account/page.tsx.
   let hasStepUpScope = false
   try {
     const result = await auth0.getAccessToken({
       audience: ORDERS_AUDIENCE || undefined,
       scope: `${SESSION_SCOPE} update:address`,
-      refresh: true,
     })
     hasStepUpScope = Boolean(result.scope?.split(" ").includes("update:address"))
   } catch {

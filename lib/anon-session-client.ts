@@ -62,13 +62,15 @@ export function getStoredAnonymousAccessToken(): string | null {
 // updating its metadata. Metadata values must be strings — confirmed live
 // against Auth0 ("data/metadata/cart must be string").
 //
-// NOTE: previously omitted session_token whenever metadata was present, since
-// sending both together returned "metadata cannot be provided when
-// session_token is present". Re-including it here as a live experiment — the
-// cookie sent via credentials: "include" may itself be an implicit
-// continuation signal Auth0 treats the same as an explicit session_token, in
-// which case omitting the body field alone wasn't the fix. Watch for the same
-// error to confirm/rule this out.
+// Deliberately omits credentials on this call — per
+// https://auth0.com/docs/manage-users/sessions/anonymous-sessions#transfer-anonymous-sessions-data-to-user%E2%80%99s-metadata,
+// the doc's own sequence diagram shows POST /anonymous/token with no cookie
+// attached, and only the later POST /authorize carries
+// "Cookie: auth0_anon=...". Continuity across these calls is carried by
+// session_token (an app-managed value, not a cookie) instead — sending
+// Auth0's own-domain cookie back to this endpoint alongside session_token
+// was the actual cause of "metadata cannot be provided when session_token is
+// present": the cookie is itself a competing continuation signal.
 export async function syncAnonymousSession(metadata?: Record<string, string>): Promise<void> {
   const domain = getDomain()
   const clientId = getClientId()
@@ -86,7 +88,7 @@ export async function syncAnonymousSession(metadata?: Record<string, string>): P
   try {
     const res = await fetch(`https://${domain}/anonymous/token`, {
       method: "POST",
-      credentials: "include",
+      credentials: "omit",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     })

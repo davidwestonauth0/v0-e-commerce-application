@@ -90,9 +90,11 @@ export async function POST(request: NextRequest) {
     const data = await enrollAuthenticationMethod({
       type,
       name: body.name,
-      phone_number: body.phone_number,
-      preferred_authentication_method:
-        body.preferred_authentication_method === "voice" ? "voice" : "sms",
+      ...(type === "phone" && {
+        phone_number: body.phone_number,
+        preferred_authentication_method:
+          body.preferred_authentication_method === "voice" ? "voice" : "sms",
+      }),
     })
     return NextResponse.json({ data })
   } catch (err) {

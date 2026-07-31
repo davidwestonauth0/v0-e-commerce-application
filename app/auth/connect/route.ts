@@ -1,7 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { cookies } from "next/headers"
 import { auth0 } from "@/lib/auth0"
-import { initiateConnectedAccount } from "@/lib/auth0-myaccount"
+import { initiateConnectedAccount, buildConnectUrl } from "@/lib/auth0-myaccount"
 
 /**
  * GET /auth/connect
@@ -69,7 +69,7 @@ export async function GET(request: NextRequest) {
       },
     )
 
-    return NextResponse.redirect(result.connect_uri)
+    return NextResponse.redirect(buildConnectUrl(result))
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error"
     const errorUrl = new URL(returnTo === "/close" ? "/close" : "/auth/error", request.nextUrl.origin)

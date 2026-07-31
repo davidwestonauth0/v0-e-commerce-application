@@ -5,6 +5,7 @@ import {
   listConnections,
   listConnectedAccounts,
   initiateConnectedAccount,
+  buildConnectUrl,
   MyAccountApiError,
 } from "@/lib/auth0-myaccount"
 
@@ -87,7 +88,7 @@ export async function POST(request: NextRequest) {
       path: "/",
     })
 
-    return NextResponse.json({ connect_uri: result.connect_uri })
+    return NextResponse.json({ connect_uri: buildConnectUrl(result) })
   } catch (err) {
     const status = err instanceof MyAccountApiError && err.status ? err.status : 500
     const message = err instanceof Error ? err.message : "Unknown error"

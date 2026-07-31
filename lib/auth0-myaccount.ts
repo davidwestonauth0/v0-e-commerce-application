@@ -362,8 +362,21 @@ export interface ConnectedAccount {
 
 export interface InitiateConnectResponse {
   auth_session: string
+  // connect_uri is only the BASE URI — the ticket from connect_params must be
+  // appended (see buildConnectUrl) to get the actual redirect target.
+  // Confirmed against the My Account API schema: omitting it lands on Auth0's
+  // generic "One or more validation errors occurred" error page.
   connect_uri: string
+  connect_params: { ticket: string }
   expires_in: number
+}
+
+// Combines connect_uri + connect_params.ticket into the actual URL to
+// redirect the browser to.
+export function buildConnectUrl(response: InitiateConnectResponse): string {
+  const url = new URL(response.connect_uri)
+  url.searchParams.set("ticket", response.connect_params.ticket)
+  return url.toString()
 }
 
 export interface CompleteConnectResponse {

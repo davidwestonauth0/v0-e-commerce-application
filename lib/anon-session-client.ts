@@ -58,19 +58,16 @@ export function getStoredAnonymousAccessToken(): string | null {
   return window.localStorage.getItem(ANON_ACCESS_TOKEN_STORAGE_KEY)
 }
 
-// Creates a new anonymous session, or continues the existing one, optionally
-// updating its metadata. Metadata values must be strings — confirmed live
-// against Auth0 ("data/metadata/cart must be string").
+// Creates a new anonymous session (with metadata, if given), or renews the
+// existing one. Metadata values must be strings — confirmed live against
+// Auth0 ("data/metadata/cart must be string").
 //
-// Deliberately omits credentials on this call — per
-// https://auth0.com/docs/manage-users/sessions/anonymous-sessions#transfer-anonymous-sessions-data-to-user%E2%80%99s-metadata,
-// the doc's own sequence diagram shows POST /anonymous/token with no cookie
-// attached, and only the later POST /authorize carries
-// "Cookie: auth0_anon=...". Continuity across these calls is carried by
-// session_token (an app-managed value, not a cookie) instead — sending
-// Auth0's own-domain cookie back to this endpoint alongside session_token
-// was the actual cause of "metadata cannot be provided when session_token is
-// present": the cookie is itself a competing continuation signal.
+// Metadata can only be set at session CREATION — confirmed live it cannot be
+// updated on an existing session ("metadata cannot be provided when
+// session_token is present" isn't a body-shape quirk, it's the actual rule).
+// So: no existing session_token → this is a fresh session, send metadata; an
+// existing session_token → this is a renewal, send the token and never
+// metadata. The cookie is fine to send either way (credentials: "include").
 export async function syncAnonymousSession(metadata?: Record<string, string>): Promise<void> {
   const domain = getDomain()
   const clientId = getClientId()
@@ -81,14 +78,17 @@ export async function syncAnonymousSession(metadata?: Record<string, string>): P
     audience: getAudience() || undefined,
     scope: ANON_SESSION_SCOPE,
   }
-  if (metadata) body.metadata = metadata
   const existingToken = getStoredAnonymousSessionToken()
-  if (existingToken) body.session_token = existingToken
+  if (existingToken) {
+    body.session_token = existingToken
+  } else if (metadata) {
+    body.metadata = metadata
+  }
 
   try {
     const res = await fetch(`https://${domain}/anonymous/token`, {
       method: "POST",
-      credentials: "omit",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     })

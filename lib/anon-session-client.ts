@@ -58,6 +58,22 @@ export function getStoredAnonymousAccessToken(): string | null {
   return window.localStorage.getItem(ANON_ACCESS_TOKEN_STORAGE_KEY)
 }
 
+// Serializes all calls so a second call's existingToken read always happens
+// after the first call's response (and localStorage write) has fully
+// landed. Without this, two calls fired close together (e.g. the initial
+// empty-cart sync on page load still in flight when the first item is added)
+// can both see no local token yet and both try to create a session — one
+// succeeds and sets Auth0's cookie, and by the time the other's request
+// actually reaches Auth0, that cookie makes it look like a continuation,
+// tripping "metadata cannot be provided when session_token is present" even
+// though our own request body never included session_token.
+let pendingSync: Promise<void> = Promise.resolve()
+
+export function syncAnonymousSession(metadata?: Record<string, string>): Promise<void> {
+  pendingSync = pendingSync.then(() => doSyncAnonymousSession(metadata))
+  return pendingSync
+}
+
 // Creates a new anonymous session (with metadata, if given), or renews the
 // existing one. Metadata values must be strings — confirmed live against
 // Auth0 ("data/metadata/cart must be string").
@@ -68,7 +84,7 @@ export function getStoredAnonymousAccessToken(): string | null {
 // So: no existing session_token → this is a fresh session, send metadata; an
 // existing session_token → this is a renewal, send the token and never
 // metadata. The cookie is fine to send either way (credentials: "include").
-export async function syncAnonymousSession(metadata?: Record<string, string>): Promise<void> {
+async function doSyncAnonymousSession(metadata?: Record<string, string>): Promise<void> {
   const domain = getDomain()
   const clientId = getClientId()
   if (!domain || !clientId) return

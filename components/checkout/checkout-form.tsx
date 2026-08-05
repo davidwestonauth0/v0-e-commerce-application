@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import Image from "next/image"
 import Link from "next/link"
@@ -31,6 +31,7 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
   const { items, subtotal, clearCart } = useCart()
   const [isLoading, setIsLoading] = useState(false)
   const isLoggedIn = Boolean(user)
+  const hasStartedPasskeyLoginRef = useRef(false)
 
   const initial = useMemo(() => prefillFromUser(user), [user])
   const [formData, setFormData] = useState({
@@ -61,6 +62,16 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
   useEffect(() => {
     if (isLoggedIn) return
     if (typeof window === "undefined") return
+
+    // Guard against React Strict Mode's dev-only double-invoke (mount →
+    // cleanup → mount again) starting two overlapping conditional-mediation
+    // requests — the browser only allows one pending navigator.credentials.get()
+    // with conditional mediation at a time, so a second call silently aborts
+    // the first, which looks exactly like the autofill prompt flickering and
+    // closing. The ref persists across the double-invoke since the component
+    // instance itself isn't remounted, only the effect is re-run.
+    if (hasStartedPasskeyLoginRef.current) return
+    hasStartedPasskeyLoginRef.current = true
 
     const pkCredential = window.PublicKeyCredential as unknown as {
       isConditionalMediationAvailable?: () => Promise<boolean>

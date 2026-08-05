@@ -15,6 +15,7 @@ import {
 } from "@/lib/api/orders-client"
 import { prefillFromUser, buildAddressStepUpUrl, SESSION_SCOPE } from "@/lib/checkout/prefill"
 import { AddressForm } from "@/components/account/address-form"
+import { EmailVerificationCard } from "@/components/account/email-verification-card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { SecuritySection } from "@/components/account/security-section"
@@ -136,6 +137,10 @@ export default async function AccountPage() {
         </div>
 
         <div className="space-y-8">
+          {session.user.email && !session.user.email_verified && (
+            <EmailVerificationCard email={session.user.email} />
+          )}
+
           <section>
             <h2 className="text-xl font-semibold mb-4">Order History</h2>
 

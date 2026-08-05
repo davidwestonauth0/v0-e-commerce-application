@@ -54,15 +54,14 @@ export async function startPasskeyLogin(): Promise<PasskeyLoginChallenge> {
   return { authSession: data.auth_session, authnParamsPublicKey: data.authn_params_public_key }
 }
 
-// Strip non-standard @simplewebauthn fields, same as lib/auth0-myaccount.ts /
-// lib/mcp/signup.ts do for their WebAuthn responses.
+// NOTE: unlike registration (attestation) responses, an authentication
+// (assertion) response has no publicKey/publicKeyAlgorithm/authenticatorData
+// fields to strip — authenticatorData here is the real, required field, not
+// a redundant @simplewebauthn convenience copy. Stripping it (as the
+// registration-side normalizer does) produces a malformed assertion and
+// Auth0 rejects it as "Invalid passkey". Pass it through unchanged.
 function normalizeAuthnResponse(raw: unknown): unknown {
-  if (!raw || typeof raw !== "object") return raw
-  const cred = raw as Record<string, unknown>
-  const resp = cred.response as Record<string, unknown> | undefined
-  if (!resp || typeof resp !== "object") return raw
-  const { publicKey: _pk, publicKeyAlgorithm: _alg, authenticatorData: _ad, ...standardResp } = resp
-  return { ...cred, response: standardResp }
+  return raw
 }
 
 export async function completePasskeyLogin(options: {

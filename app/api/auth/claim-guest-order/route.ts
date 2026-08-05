@@ -27,12 +27,43 @@ export async function GET(request: NextRequest) {
       // passkey/complete and otp/complete, before the session-transfer
       // redirect — not here. This route only claims the order itself.
       const supabase = await createClient()
-      await supabase
+      const auth0UserId = session.user.sub as string
+
+      const { data: guestCustomer } = await supabase
         .from("customers")
-        .update({ auth0_user_id: session.user.sub as string })
+        .select("id")
         .eq("guest_session_id", guestSid)
         .eq("is_guest", true)
         .is("auth0_user_id", null)
+        .maybeSingle()
+
+      if (guestCustomer) {
+        // customers.auth0_user_id is UNIQUE — if this OTP verification logged
+        // the guest into an account that already has its own customer row
+        // (e.g. they've ordered before while signed in), the naive
+        // UPDATE ... SET auth0_user_id below would violate that constraint.
+        // Supabase returns an error object rather than throwing, so a bare
+        // try/catch around it never caught this — it failed silently and
+        // the guest order was left permanently orphaned. Detect the
+        // existing account first and merge onto it instead.
+        const { data: existingCustomer } = await supabase
+          .from("customers")
+          .select("id")
+          .eq("auth0_user_id", auth0UserId)
+          .maybeSingle()
+
+        if (existingCustomer) {
+          await supabase.from("orders").update({ customer_id: existingCustomer.id }).eq("customer_id", guestCustomer.id)
+          await supabase.from("addresses").update({ customer_id: existingCustomer.id }).eq("customer_id", guestCustomer.id)
+          await supabase.from("customers").delete().eq("id", guestCustomer.id)
+        } else {
+          const { error } = await supabase
+            .from("customers")
+            .update({ auth0_user_id: auth0UserId })
+            .eq("id", guestCustomer.id)
+          if (error) console.error("[claim-guest-order] failed to claim order:", error)
+        }
+      }
     } catch (err) {
       console.error("[claim-guest-order] failed to claim order:", err)
     }

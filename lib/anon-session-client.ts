@@ -102,9 +102,17 @@ async function doSyncAnonymousSession(metadata?: Record<string, string>): Promis
   }
 
   try {
+    // Only send Auth0's own-domain cookie on a renewal (we already have a
+    // local session_token). On a create call, explicitly omit it — a
+    // leftover cookie from an earlier session (e.g. one whose localStorage
+    // token got cleared without a matching /anonymous/logout, common during
+    // repeat testing) is itself a continuation signal Auth0 honors even
+    // though our body correctly has no session_token, tripping "metadata
+    // cannot be provided when session_token is present" on what we know is
+    // a genuinely fresh session.
     const res = await fetch(`https://${domain}/anonymous/token`, {
       method: "POST",
-      credentials: "include",
+      credentials: existingToken ? "include" : "omit",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     })

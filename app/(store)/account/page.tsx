@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation"
 import Link from "next/link"
-import { auth0, isAuth0Configured, ORDERS_AUDIENCE } from "@/lib/auth0"
+import { auth0, getUserWithClaims, isAuth0Configured, ORDERS_AUDIENCE } from "@/lib/auth0"
 import {
   listAuthenticationMethods,
   listConnections,
@@ -58,6 +58,12 @@ export default async function AccountPage() {
   if (!session?.user) {
     redirect("/auth/login?returnTo=/account")
   }
+
+  // session.user is populated from /userinfo, which silently drops
+  // non-namespaced custom claims (street/city/county/postcode) the address
+  // form's prefill depends on — getUserWithClaims merges them back in from
+  // the ID token.
+  const userWithClaims = (await getUserWithClaims()) ?? session.user
 
   // Sensitive-scope step-up: the whole account page requires update:address —
   // its presence in the session's access token is the proof MFA was completed
@@ -219,7 +225,7 @@ export default async function AccountPage() {
 
           <section>
             <h2 className="text-xl font-semibold mb-4">Delivery address</h2>
-            <AddressForm initial={prefillFromUser(session.user)} />
+            <AddressForm initial={prefillFromUser(userWithClaims)} />
           </section>
 
           <SecuritySection methods={authMethods} error={authMethodsError} />

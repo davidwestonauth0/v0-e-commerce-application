@@ -15,11 +15,14 @@ async function getManagementApiToken(): Promise<string> {
     return cachedToken.token
   }
 
-  const clientId = process.env.AUTH0_MGMT_CLIENT_ID ?? ""
-  const clientSecret = process.env.AUTH0_MGMT_CLIENT_SECRET ?? ""
+  // Reuses this app's own RWA client rather than a dedicated M2M application
+  // — it must be authorized for the Management API (client_credentials grant
+  // with at least update:users) on the tenant side for this to work.
+  const clientId = process.env.AUTH0_CLIENT_ID ?? ""
+  const clientSecret = process.env.AUTH0_CLIENT_SECRET ?? ""
   if (!clientId || !clientSecret) {
     throw new ManagementApiError(
-      "AUTH0_MGMT_CLIENT_ID / AUTH0_MGMT_CLIENT_SECRET are not configured",
+      "AUTH0_CLIENT_ID / AUTH0_CLIENT_SECRET are not configured",
     )
   }
 

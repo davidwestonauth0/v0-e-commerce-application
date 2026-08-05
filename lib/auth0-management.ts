@@ -89,11 +89,13 @@ export interface AddressUpdate {
   familyName?: string
 }
 
-// Writes both the flat custom claims and the OIDC `address` shape into
-// user_metadata, covering both forms lib/checkout/prefill.ts's
-// prefillFromUser already knows how to read off the ID token. Which of these
-// the tenant's Post-Login Action actually surfaces as claims is unverified —
-// adjust based on what shows up live.
+// Writes both the flat custom claims and a nested `address` object into
+// user_metadata. The nested object's keys (street/town/city/county/postcode)
+// match the live tenant Post-Login Action exactly — confirmed by reading its
+// actual source, not assumed. It reads `address.street`/`address.town` for
+// the flat street/city claims but `address.city`/`address.county` again when
+// composing its JSON-string `address` claim, so both `town` and `city` (and
+// both spellings it happens to use) are included to satisfy every reference.
 //
 // given_name/family_name are standard Auth0 user profile fields, not
 // metadata — set at the top level of the PATCH body, not nested.
@@ -108,10 +110,11 @@ export async function updateUserAddress(userId: string, address: AddressUpdate):
       postcode: address.postcode,
       country: address.country,
       address: {
-        street_address: address.street,
-        locality: address.city,
-        region: address.county ?? "",
-        postal_code: address.postcode,
+        street: address.street,
+        town: address.city,
+        city: address.city,
+        county: address.county ?? "",
+        postcode: address.postcode,
         country: address.country,
       },
     },

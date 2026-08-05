@@ -7,6 +7,18 @@ export function getDomain(): string {
   return issuerUrl.replace(/^https?:\/\//, '').replace(/\/+$/, '')
 }
 
+// The Management API (and the My Account API, separately handled in
+// lib/auth0-myaccount.ts) isn't served on a custom domain — confirmed live
+// ("Service not enabled within domain") calling /api/v2/ against
+// login.maison.westondemos.co.uk. Falls back to getDomain() for tenants that
+// don't have a custom domain configured at all, where it's already canonical.
+export function getCanonicalDomain(): string {
+  const canonical = process.env.AUTH0_CANONICAL_DOMAIN || ''
+  return canonical
+    ? canonical.replace(/^https?:\/\//, '').replace(/\/+$/, '')
+    : getDomain()
+}
+
 const domain = getDomain()
 const clientId = process.env.AUTH0_CLIENT_ID || ''
 const clientSecret = process.env.AUTH0_CLIENT_SECRET || ''

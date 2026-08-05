@@ -1,5 +1,5 @@
 import "server-only"
-import { getDomain } from "@/lib/auth0"
+import { getCanonicalDomain } from "@/lib/auth0"
 
 export class ManagementApiError extends Error {
   constructor(message: string, readonly status?: number) {
@@ -26,7 +26,7 @@ async function getManagementApiToken(): Promise<string> {
     )
   }
 
-  const domain = getDomain()
+  const domain = getCanonicalDomain()
   const res = await fetch(`https://${domain}/oauth/token`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -72,7 +72,7 @@ export interface AddressUpdate {
 // adjust based on what shows up live.
 export async function updateUserAddress(userId: string, address: AddressUpdate): Promise<void> {
   const token = await getManagementApiToken()
-  const domain = getDomain()
+  const domain = getCanonicalDomain()
 
   const res = await fetch(`https://${domain}/api/v2/users/${encodeURIComponent(userId)}`, {
     method: "PATCH",

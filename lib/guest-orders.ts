@@ -1,5 +1,6 @@
 import "server-only"
 import { createClient } from "@/lib/supabase/server"
+import { updateUserAddress } from "@/lib/auth0-management"
 
 function generateOrderNumber(): string {
   const timestamp = Date.now().toString(36).toUpperCase()
@@ -129,4 +130,44 @@ export async function createGuestOrder(input: GuestOrderInput): Promise<GuestOrd
   }
 
   return { order_number: order.order_number, guest_session_id: guestSessionId, total }
+}
+
+// Carries the name and shipping address entered at guest checkout onto the
+// new Auth0 profile — the guest already typed it once, no reason to ask
+// again. Must run BEFORE the session-transfer redirect (i.e. while the
+// caller still only has raw tokens, not yet an established SDK session):
+// the tenant's Post-Login Action reads user_metadata at token-issuance time,
+// so writing this after the session is already established means the
+// freshly-minted ID token misses it until the next login. Looked up by
+// guest_session_id directly — doesn't touch auth0_user_id, so it's safe to
+// call before the order itself has been claimed.
+export async function syncGuestProfileToAuth0(guestSid: string, auth0UserId: string): Promise<void> {
+  const supabase = await createClient()
+
+  const { data: customer } = await supabase
+    .from("customers")
+    .select("id")
+    .eq("guest_session_id", guestSid)
+    .eq("is_guest", true)
+    .maybeSingle()
+  if (!customer) return
+
+  const { data: address } = await supabase
+    .from("addresses")
+    .select("first_name, last_name, address_line1, city, state, postal_code, country")
+    .eq("customer_id", customer.id)
+    .eq("type", "shipping")
+    .limit(1)
+    .maybeSingle()
+  if (!address) return
+
+  await updateUserAddress(auth0UserId, {
+    givenName: address.first_name,
+    familyName: address.last_name,
+    street: address.address_line1,
+    city: address.city,
+    county: address.state,
+    postcode: address.postal_code,
+    country: address.country,
+  })
 }

@@ -27,6 +27,7 @@ export async function POST(request: NextRequest) {
       authSession: body.auth_session,
       otp: body.otp,
       returnTo: body.return_to ?? claimUrl,
+      guestSid,
     })
     return NextResponse.json({ redirect_url })
   } catch (err) {

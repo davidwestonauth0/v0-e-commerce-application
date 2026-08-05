@@ -57,20 +57,7 @@ async function getManagementApiToken(): Promise<string> {
   return cachedToken.token
 }
 
-export interface AddressUpdate {
-  street: string
-  city: string
-  county?: string
-  postcode: string
-  country: string
-}
-
-// Writes both the flat custom claims and the OIDC `address` shape into
-// user_metadata, covering both forms lib/checkout/prefill.ts's
-// prefillFromUser already knows how to read off the ID token. Which of these
-// the tenant's Post-Login Action actually surfaces as claims is unverified —
-// adjust based on what shows up live.
-export async function updateUserAddress(userId: string, address: AddressUpdate): Promise<void> {
+async function patchUser(userId: string, body: Record<string, unknown>): Promise<void> {
   const token = await getManagementApiToken()
   const domain = getCanonicalDomain()
 
@@ -80,29 +67,63 @@ export async function updateUserAddress(userId: string, address: AddressUpdate):
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({
-      user_metadata: {
-        street: address.street,
-        city: address.city,
-        county: address.county ?? "",
-        postcode: address.postcode,
-        country: address.country,
-        address: {
-          street_address: address.street,
-          locality: address.city,
-          region: address.county ?? "",
-          postal_code: address.postcode,
-          country: address.country,
-        },
-      },
-    }),
+    body: JSON.stringify(body),
   })
 
   if (!res.ok) {
     const err = (await res.json().catch(() => ({}))) as { message?: string; error?: string }
     throw new ManagementApiError(
-      err.message ?? err.error ?? `Failed to update address (${res.status})`,
+      err.message ?? err.error ?? `Failed to update user (${res.status})`,
       res.status,
     )
   }
+}
+
+export interface AddressUpdate {
+  street: string
+  city: string
+  county?: string
+  postcode: string
+  country: string
+  givenName?: string
+  familyName?: string
+}
+
+// Writes both the flat custom claims and the OIDC `address` shape into
+// user_metadata, covering both forms lib/checkout/prefill.ts's
+// prefillFromUser already knows how to read off the ID token. Which of these
+// the tenant's Post-Login Action actually surfaces as claims is unverified —
+// adjust based on what shows up live.
+//
+// given_name/family_name are standard Auth0 user profile fields, not
+// metadata — set at the top level of the PATCH body, not nested.
+export async function updateUserAddress(userId: string, address: AddressUpdate): Promise<void> {
+  await patchUser(userId, {
+    ...(address.givenName && { given_name: address.givenName }),
+    ...(address.familyName && { family_name: address.familyName }),
+    user_metadata: {
+      street: address.street,
+      city: address.city,
+      county: address.county ?? "",
+      postcode: address.postcode,
+      country: address.country,
+      address: {
+        street_address: address.street,
+        locality: address.city,
+        region: address.county ?? "",
+        postal_code: address.postcode,
+        country: address.country,
+      },
+    },
+  })
+}
+
+// Called after a successful OTP verification against the database
+// connection — that's the one flow that actually proves the user controls
+// this email address (passkey registration doesn't touch email at all, so
+// never calls this). Covers both the guest-signup path and the standalone
+// "verify your email" card on the account page, since both go through the
+// same otp/complete route.
+export async function markEmailVerified(userId: string): Promise<void> {
+  await patchUser(userId, { email_verified: true })
 }

@@ -1,7 +1,10 @@
 import "server-only"
+import { decodeJwt } from "jose"
 import { getDomain } from "@/lib/auth0"
 import { fetchTokenWithDpop } from "@/lib/dpop"
 import { bridgeRefreshTokenToSessionUrl } from "@/lib/auth0-session-bridge"
+import { markEmailVerified } from "@/lib/auth0-management"
+import { syncGuestProfileToAuth0 } from "@/lib/guest-orders"
 
 // Early-access flow: verifies a guest's email via a one-time code against
 // the *same* database connection normal signups use (not a dedicated
@@ -58,10 +61,18 @@ export async function startOtpChallenge(options: { email: string }): Promise<{ a
 
 // POST /oauth/token with the passwordless OTP grant, then bridges the
 // resulting refresh_token into a real nextjs-auth0 session URL.
+//
+// Runs the Management API updates (mark email verified, sync guest name/
+// address) BEFORE returning the session-transfer redirect — not after, in
+// claim-guest-order. The tenant's Post-Login Action reads user_metadata at
+// token-issuance time, so writing it after the session-transfer round trip
+// has already minted the fresh token means that token misses it until the
+// next login.
 export async function verifyOtpAndBridgeSession(options: {
   authSession: string
   otp: string
   returnTo: string
+  guestSid?: string
 }): Promise<string> {
   const res = await fetchTokenWithDpop(`https://${getDomain()}/oauth/token`, {
     grant_type: "http://auth0.com/oauth/grant-type/passwordless/otp",
@@ -80,9 +91,26 @@ export async function verifyOtpAndBridgeSession(options: {
     )
   }
 
-  const tokens = (await res.json()) as { refresh_token?: string }
+  const tokens = (await res.json()) as { refresh_token?: string; id_token?: string }
   if (!tokens.refresh_token) {
     throw new OtpSignupError("OTP verification did not return a refresh_token")
+  }
+
+  // OTP verification is the one flow that actually proves email ownership —
+  // mark it regardless of whether this is a guest signup or the account
+  // page's standalone "verify your email" card, since both call this.
+  if (tokens.id_token) {
+    try {
+      const claims = decodeJwt(tokens.id_token) as { sub?: string }
+      if (claims.sub) {
+        await markEmailVerified(claims.sub)
+        if (options.guestSid) {
+          await syncGuestProfileToAuth0(options.guestSid, claims.sub)
+        }
+      }
+    } catch (err) {
+      console.error("[otp-signup] failed to sync profile to Auth0:", err)
+    }
   }
 
   return bridgeRefreshTokenToSessionUrl(tokens.refresh_token, options.returnTo)

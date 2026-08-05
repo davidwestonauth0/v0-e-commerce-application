@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server"
 import { cookies } from "next/headers"
+import { decodeJwt } from "jose"
 import { completePasskeyRegistration } from "@/lib/mcp/signup"
 import { bridgeRefreshTokenToSessionUrl, SessionBridgeError } from "@/lib/auth0-session-bridge"
+import { syncGuestProfileToAuth0 } from "@/lib/guest-orders"
 
 export async function POST(request: NextRequest) {
   let body: { auth_session?: string; authn_response?: unknown; return_to?: string }
@@ -34,6 +36,19 @@ export async function POST(request: NextRequest) {
     const claimUrl = guestSid
       ? `/api/auth/claim-guest-order?sid=${guestSid}`
       : "/api/auth/claim-guest-order"
+
+    // Sync the guest's name/address onto the new Auth0 profile BEFORE the
+    // session-transfer redirect — not after, in claim-guest-order — so the
+    // token minted by that redirect already reflects it. No email-verified
+    // call here: passkey registration never proves email ownership.
+    if (guestSid && tokens.id_token) {
+      try {
+        const claims = decodeJwt(tokens.id_token) as { sub?: string }
+        if (claims.sub) await syncGuestProfileToAuth0(guestSid, claims.sub)
+      } catch (err) {
+        console.error("[passkey/complete] failed to sync profile to Auth0:", err)
+      }
+    }
 
     if (!tokens.refresh_token) {
       // Fallback: no refresh token — redirect via login_hint instead

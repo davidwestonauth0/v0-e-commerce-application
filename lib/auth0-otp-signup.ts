@@ -32,27 +32,42 @@ function getConnection(): string {
 
 // POST /otp/challenge — sends a one-time code to the guest's email.
 export async function startOtpChallenge(options: { email: string }): Promise<{ authSession: string }> {
-  const res = await fetch(`https://${getDomain()}/otp/challenge`, {
+  const url = `https://${getDomain()}/otp/challenge`
+  const body = {
+    client_id: getClientId(),
+    client_secret: process.env.AUTH0_CLIENT_SECRET ?? "",
+    connection: getConnection(),
+    email: options.email,
+    allow_signup: true,
+  }
+  console.log("[otp/challenge] POST", url, "body:", JSON.stringify({ ...body, client_secret: body.client_secret ? "<set>" : "<unset>" }))
+
+  const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      client_id: getClientId(),
-      client_secret: process.env.AUTH0_CLIENT_SECRET ?? "",
-      connection: getConnection(),
-      email: options.email,
-      allow_signup: true,
-    }),
+    body: JSON.stringify(body),
   })
 
+  const responseText = await res.text()
+  console.log("[otp/challenge] response:", res.status, responseText)
+
+  const parsed: Record<string, unknown> = (() => {
+    try {
+      return responseText ? (JSON.parse(responseText) as Record<string, unknown>) : {}
+    } catch {
+      return {}
+    }
+  })()
+
   if (!res.ok) {
-    const err = (await res.json().catch(() => ({}))) as { error?: string; error_description?: string }
+    const err = parsed as { error?: string; error_description?: string }
     throw new OtpSignupError(
       err.error_description ?? err.error ?? `OTP challenge failed (${res.status})`,
       res.status,
     )
   }
 
-  const data = (await res.json()) as { auth_session?: string }
+  const data = parsed as { auth_session?: string }
   if (!data.auth_session) {
     throw new OtpSignupError("Missing auth_session in OTP challenge response")
   }

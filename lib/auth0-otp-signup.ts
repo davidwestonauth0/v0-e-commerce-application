@@ -38,7 +38,7 @@ export async function startOtpChallenge(options: { email: string }): Promise<{ a
     client_secret: process.env.AUTH0_CLIENT_SECRET ?? "",
     connection: getConnection(),
     email: options.email,
-    allow_signup: true,
+    allow_signup: "true",
   }
   console.log("[otp/challenge] POST", url, "body:", JSON.stringify({ ...body, client_secret: body.client_secret ? "<set>" : "<unset>" }))
 

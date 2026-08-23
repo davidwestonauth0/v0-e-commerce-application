@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react"
 import { useChat } from "@ai-sdk/react"
-import { DefaultChatTransport } from "ai"
+import { DefaultChatTransport, getToolName } from "ai"
 import { useInterruptions } from "@auth0/ai-vercel/react"
 import {
   TokenVaultInterrupt,
@@ -28,16 +28,21 @@ import {
   Mail,
   XCircle,
   Clock,
+  LogIn,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { TokenVaultConsent } from "@/components/auth0-ai/TokenVault"
+import { GuestPasskeyPromotion } from "@/components/checkout/guest-passkey-promotion"
 
+// AI SDK v5+ streams tool parts as `{ type: "tool-<name>", state, input, output }`
+// (or `{ type: "dynamic-tool", toolName, ... }` for dynamicTool()) — there's no
+// flat `toolName`/`args` field the way there was in v4's `tool-invocation` part,
+// so toolName is derived via the SDK's own getToolName() helper below.
 interface ToolInvocationPart {
-  type: "tool-invocation"
-  toolName: string
+  type: string
   toolCallId: string
   state: string
-  args?: unknown
+  input?: unknown
   output?: unknown
 }
 
@@ -49,6 +54,10 @@ const TOOL_LABELS: Record<string, string> = {
   get_order_status: "Checking order",
   get_customer_orders: "Getting order history",
   schedule_delivery_reminder: "Scheduling reminder",
+  create_guest_order: "Placing order",
+  offer_account_creation: "Save your details",
+  initiate_agent_login: "Sign-in required",
+  set_delivery_date: "Setting delivery date",
 }
 
 const TOOL_ICONS: Record<string, React.ReactNode> = {
@@ -59,10 +68,25 @@ const TOOL_ICONS: Record<string, React.ReactNode> = {
   get_order_status: <Package className="h-3 w-3" />,
   get_customer_orders: <Package className="h-3 w-3" />,
   schedule_delivery_reminder: <CalendarIcon className="h-3 w-3" />,
+  set_delivery_date: <CalendarIcon className="h-3 w-3" />,
+  create_guest_order: <ShoppingCart className="h-3 w-3" />,
+  offer_account_creation: <Sparkles className="h-3 w-3" />,
+  initiate_agent_login: <LogIn className="h-3 w-3" />,
+}
+
+// Renders a one-line arg summary; nested objects/arrays (e.g. shipping_address,
+// items) have no useful single-line form, so summarize rather than dumping
+// "[object Object]" from a naive String() coercion.
+function formatArgValue(v: unknown): string | null {
+  if (v === undefined || v === null) return null
+  if (Array.isArray(v)) return `${v.length} item${v.length === 1 ? "" : "s"}`
+  if (typeof v === "object") return null
+  return String(v).slice(0, 50)
 }
 
 function ToolCallDisplay({ part }: { part: ToolInvocationPart }) {
-  const { toolName, state, args, output } = part
+  const { state, input: args, output } = part
+  const toolName = getToolName(part as Parameters<typeof getToolName>[0])
   return (
     <div className="my-2 p-3 bg-muted/50 rounded-lg border border-border/50">
       <div className="flex items-center gap-2 mb-2">
@@ -77,10 +101,11 @@ function ToolCallDisplay({ part }: { part: ToolInvocationPart }) {
       {(args != null && typeof args === "object") ? (
         <div className="text-xs text-muted-foreground mb-2">
           {Object.entries(args as Record<string, unknown>)
-            .filter(([, v]) => v !== undefined && v !== null)
+            .map(([k, v]) => [k, formatArgValue(v)] as const)
+            .filter((entry): entry is [string, string] => entry[1] !== null)
             .map(([k, v]) => (
               <span key={k} className="mr-3">
-                <span className="font-medium">{k}:</span> {String(v).slice(0, 50)}
+                <span className="font-medium">{k}:</span> {v}
               </span>
             ))}
         </div>
@@ -103,6 +128,10 @@ function ToolOutputDisplay({
 }) {
   if (!output || typeof output !== "object") return null
   const data = output as Record<string, unknown>
+
+  // The assistant's own reply already confirms this ("Thursday 27 August it
+  // is!") — no need to also dump the raw tool result underneath it.
+  if (toolName === "set_delivery_date") return null
 
   if (toolName === "query_products" && Array.isArray(data.products)) {
     const products = data.products as Array<{
@@ -162,6 +191,40 @@ function ToolOutputDisplay({
           Order {String(data.order_number)} placed!
         </div>
         <p className="text-sm mt-1">Total: £{String(data.total)}</p>
+      </div>
+    )
+  }
+
+  if (toolName === "create_guest_order" && data.order_number) {
+    return (
+      <div className="p-3 bg-green-50 dark:bg-green-950/30 rounded border border-green-200 dark:border-green-900">
+        <div className="flex items-center gap-2 text-green-700 dark:text-green-400 font-medium">
+          <ShoppingCart className="h-4 w-4" />
+          Order {String(data.order_number)} placed!
+        </div>
+        <p className="text-sm mt-1">Total: £{String(data.total)}</p>
+      </div>
+    )
+  }
+
+  if (toolName === "offer_account_creation" && data.email && data.order_number) {
+    return (
+      <GuestPasskeyPromotion
+        email={String(data.email)}
+        name={data.name ? String(data.name) : undefined}
+        orderNumber={String(data.order_number)}
+      />
+    )
+  }
+
+  if (toolName === "initiate_agent_login" && data.redirect_url) {
+    return (
+      <div className="p-3 bg-card border border-border rounded-lg flex items-center justify-between gap-3">
+        <span className="text-sm text-muted-foreground">One-time sign-in needed to continue.</span>
+        <Button size="sm" onClick={() => window.location.assign(String(data.redirect_url))} className="gap-2">
+          <LogIn className="h-4 w-4" />
+          Sign in to continue
+        </Button>
       </div>
     )
   }
@@ -263,12 +326,9 @@ function renderTextSegment(text: string, onSend: (t: string) => void, baseKey: n
 }
 
 function isToolInvocationPart(part: unknown): part is ToolInvocationPart {
-  return (
-    typeof part === "object" &&
-    part !== null &&
-    "type" in part &&
-    (part as { type: string }).type === "tool-invocation"
-  )
+  if (typeof part !== "object" || part === null || !("type" in part)) return false
+  const type = (part as { type: unknown }).type
+  return typeof type === "string" && (type === "dynamic-tool" || type.startsWith("tool-"))
 }
 
 const SUGGESTED_QUERIES = [
@@ -284,7 +344,12 @@ export function AgentChat() {
   const { messages, sendMessage, status, toolInterrupt } =
     useInterruptions((handler) =>
       useChat({
-        transport: new DefaultChatTransport({ api: "/api/agent" }),
+        transport: new DefaultChatTransport({
+          api: "/api/agent",
+          // Lets the initiate_agent_login tool build a return_to that lands
+          // the shopper back where they were after signing in.
+          body: () => ({ currentPageUrl: window.location.href }),
+        }),
         onError: handler((err) => {
           console.error("[agent]", err)
           const msg = err.message ?? String(err)

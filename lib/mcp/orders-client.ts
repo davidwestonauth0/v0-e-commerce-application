@@ -2,6 +2,7 @@ import "server-only"
 import { decodeJwt } from "jose"
 import { AUTH0_DOMAIN } from "@/lib/mcp/config"
 import { getMcpDpopKeyPair, signDpopProof } from "@/lib/dpop"
+import { logAgentClaims } from "@/lib/agent/debug-claims"
 
 const ORDERS_AUDIENCE = process.env.ORDERS_AUDIENCE || ""
 const APP_BASE_URL =
@@ -59,6 +60,7 @@ async function exchangeUserTokenForOrders(userMcpToken: string): Promise<Exchang
 
   const cached = tokenCache.get(cacheKey(userMcpToken))
   if (cached && cached.expiresAt - 30_000 > Date.now()) {
+    logAgentClaims("hop 2 reuse (cached) — MCP→Orders exchange", cached.accessToken)
     return cached
   }
 
@@ -111,6 +113,7 @@ async function exchangeUserTokenForOrders(userMcpToken: string): Promise<Exchang
     accessToken: body.access_token,
     expiresAt: Date.now() + body.expires_in * 1000,
   }
+  logAgentClaims("hop 2 mint — MCP→Orders exchange (MaisonMCPTools2)", exchanged.accessToken)
   tokenCache.set(cacheKey(userMcpToken), exchanged)
   return exchanged
 }

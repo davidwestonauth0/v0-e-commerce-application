@@ -59,6 +59,18 @@ export async function verify(
       throw new InvalidTokenError("Token is missing 'sub' claim")
     }
 
+    // Debug-only visibility into what every MCP caller actually presents —
+    // ours (via the agent bridge) or a 3rd-party client (§8). A call that
+    // went through an agent-linked client carries `act`; one that didn't
+    // (e.g. a raw MCP Inspector session) has no `act` claim at all.
+    console.log("[agents-as-principal] incoming MCP call", {
+      sub: decoded.sub,
+      sub_profile: (decoded as { sub_profile?: string }).sub_profile ?? "(none)",
+      act: (decoded as { act?: unknown }).act ?? "(no act claim)",
+      client_profile: (decoded as { client_profile?: string }).client_profile ?? "(none)",
+      client_id: decoded.client_id ?? decoded.azp,
+    })
+
     let clientId: string | null = null
     if (isNonEmptyString(decoded.client_id)) clientId = decoded.client_id
     else if (isNonEmptyString(decoded.azp)) clientId = decoded.azp

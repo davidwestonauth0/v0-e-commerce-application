@@ -13,6 +13,10 @@ async function getGoogleConnectionToken(): Promise<TokenResponse | undefined> {
   if (!auth0) return undefined
   try {
     const result = await auth0.getAccessTokenForConnection({ connection: "google-oauth2" })
+    console.log("[auth0-ai] getAccessTokenForConnection succeeded", {
+      tokenLength: result.token?.length,
+      expiresAt: result.expiresAt,
+    })
     const expiresIn = result.expiresAt
       ? Math.max(0, result.expiresAt - Math.floor(Date.now() / 1000))
       : 3600
@@ -27,8 +31,14 @@ async function getGoogleConnectionToken(): Promise<TokenResponse | undefined> {
     if (err instanceof AccessTokenForConnectionError) {
       // No linked account, missing refresh token, or exchange failed.
       // Return undefined so the SDK throws TokenVaultInterrupt → connect UI.
+      console.log("[auth0-ai] getAccessTokenForConnection: AccessTokenForConnectionError", {
+        code: err.code,
+        message: err.message,
+        cause: err.cause,
+      })
       return undefined
     }
+    console.log("[auth0-ai] getAccessTokenForConnection: unexpected error", err)
     throw err
   }
 }
@@ -37,9 +47,12 @@ const auth0AI = new Auth0AI()
 
 export const withCalendar = auth0AI.withTokenVault({
   connection: "google-oauth2",
-  // offline_access tells Auth0 to request access_type=offline from Google so
-  // a refresh token is issued and stored in Token Vault.
-  scopes: ["openid", "offline_access", "https://www.googleapis.com/auth/calendar.events"],
+  // offline_access is an OIDC/Auth0 scope, not a real Google one — Connected
+  // Accounts forwards this scope list straight to Google's consent screen,
+  // which rejects it outright ("invalid_scope"), looping the connect prompt
+  // forever. Token Vault requests a refresh token from the upstream
+  // connection on its own; it doesn't need offline_access spelled out here.
+  scopes: ["openid", "https://www.googleapis.com/auth/calendar.events"],
   accessToken: getGoogleConnectionToken,
 })
 

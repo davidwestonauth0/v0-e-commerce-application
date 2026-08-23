@@ -63,6 +63,7 @@ export interface Order {
   payment_status: string
   payment_intent_id: string | null
   notes: string | null
+  estimated_delivery_date: string | null
   created_at: string
   updated_at: string
 }

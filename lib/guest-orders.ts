@@ -1,6 +1,7 @@
 import "server-only"
 import { createClient } from "@/lib/supabase/server"
 import { updateUserAddress } from "@/lib/auth0-management"
+import { roundCurrency } from "@/lib/utils"
 
 function generateOrderNumber(): string {
   const timestamp = Date.now().toString(36).toUpperCase()
@@ -31,6 +32,7 @@ export interface GuestOrderInput {
     postal_code: string
     country: string
   }
+  guestSessionId?: string
 }
 
 export interface GuestOrderResult {
@@ -41,7 +43,7 @@ export interface GuestOrderResult {
 
 export async function createGuestOrder(input: GuestOrderInput): Promise<GuestOrderResult> {
   const supabase = await createClient()
-  const guestSessionId = crypto.randomUUID()
+  const guestSessionId = input.guestSessionId ?? crypto.randomUUID()
 
   const { data: customer, error: customerError } = await supabase
     .from("customers")
@@ -73,10 +75,12 @@ export async function createGuestOrder(input: GuestOrderInput): Promise<GuestOrd
     throw new Error(`Failed to create address: ${addressError?.message}`)
   }
 
-  const subtotal = input.items.reduce((sum, item) => sum + item.unit_price * item.quantity, 0)
-  const tax = subtotal * 0.2
+  const subtotal = roundCurrency(
+    input.items.reduce((sum, item) => sum + item.unit_price * item.quantity, 0),
+  )
+  const tax = roundCurrency(subtotal * 0.2)
   const shipping_cost = subtotal >= 100 ? 0 : 4.99
-  const total = subtotal + tax + shipping_cost
+  const total = roundCurrency(subtotal + tax + shipping_cost)
 
   const { data: order, error: orderError } = await supabase
     .from("orders")

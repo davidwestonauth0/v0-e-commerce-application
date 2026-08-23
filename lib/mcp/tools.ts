@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server"
 import type { Product, Order, OrderItem } from "@/lib/types"
+import { roundCurrency } from "@/lib/utils"
 
 export async function queryProducts(args: {
   category?: string
@@ -238,7 +239,7 @@ export async function createOrder(args: {
 
   for (const item of args.items) {
     const product = productMap.get(item.product_id)!
-    const itemTotal = product.price * item.quantity
+    const itemTotal = roundCurrency(product.price * item.quantity)
     subtotal += itemTotal
 
     orderItems.push({
@@ -252,10 +253,11 @@ export async function createOrder(args: {
       total_price: itemTotal,
     })
   }
+  subtotal = roundCurrency(subtotal)
 
-  const tax = subtotal * 0.08
+  const tax = roundCurrency(subtotal * 0.08)
   const shippingCost = subtotal >= 100 ? 0 : 9.99
-  const total = subtotal + tax + shippingCost
+  const total = roundCurrency(subtotal + tax + shippingCost)
 
   // Create order
   const { data: order, error: orderError } = await supabase

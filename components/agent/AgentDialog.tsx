@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Bot, X } from "lucide-react"
 import {
   Dialog,
@@ -11,11 +11,63 @@ import {
 import { Button } from "@/components/ui/button"
 import { AgentChat } from "./AgentChat"
 
-export function AgentDialog() {
+interface AgentDialogProps {
+  isAuthenticated: boolean
+}
+
+export function AgentDialog({ isAuthenticated }: AgentDialogProps) {
   const [open, setOpen] = useState(false)
+  const [showBridgeFrame, setShowBridgeFrame] = useState(false)
+  const bridgeAttemptedRef = useRef(false)
+
+  // The visible sign-in fallback (initiate_agent_login → mcp-bridge/start
+  // ?mode=redirect) is a full top-level navigation away and back, so the
+  // chat's in-memory transcript is gone either way by the time we land back
+  // here — reopening the dialog at least means the shopper doesn't have to
+  // click the launcher again themselves.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    if (!params.has("agent_bridge")) return
+    setOpen(true)
+    params.delete("agent_bridge")
+    const query = params.toString()
+    window.history.replaceState(null, "", window.location.pathname + (query ? `?${query}` : ""))
+  }, [])
+
+  // Silent MCP bridge (see app/api/auth/agent/mcp-bridge/start) — rides the
+  // shopper's existing Auth0 session via a hidden iframe so "Maison Agent"
+  // (the agent's own client) gets its own token before the first message is
+  // even sent. Fire once per mount, on first open; if it fails, the chat's
+  // initiate_agent_login tool covers it with a visible fallback instead.
+  useEffect(() => {
+    if (!open || !isAuthenticated || bridgeAttemptedRef.current) return
+    bridgeAttemptedRef.current = true
+    setShowBridgeFrame(true)
+  }, [open, isAuthenticated])
+
+  useEffect(() => {
+    if (!showBridgeFrame) return
+    function onMessage(event: MessageEvent) {
+      if (event.origin !== window.location.origin) return
+      if (event.data?.type === "agent-mcp-bridge") {
+        setShowBridgeFrame(false)
+      }
+    }
+    window.addEventListener("message", onMessage)
+    return () => window.removeEventListener("message", onMessage)
+  }, [showBridgeFrame])
 
   return (
     <>
+      {showBridgeFrame && (
+        <iframe
+          src="/api/auth/agent/mcp-bridge/start?mode=silent"
+          style={{ display: "none" }}
+          aria-hidden="true"
+          title="Session bridge"
+        />
+      )}
+
       {/* Floating trigger */}
       <Button
         onClick={() => setOpen(true)}

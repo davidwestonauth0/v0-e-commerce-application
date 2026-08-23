@@ -210,3 +210,33 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
   const json = (await res.json()) as { data: Order }
   return json.data
 }
+
+export async function updateOrderDeliveryDate(
+  orderNumber: string,
+  estimatedDeliveryDate: string,
+): Promise<Order> {
+  let res: Response
+  try {
+    res = await callOrdersApi(`/api/orders/${encodeURIComponent(orderNumber)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ estimated_delivery_date: estimatedDeliveryDate }),
+    })
+  } catch (err) {
+    const detail = await describeChallengeError(err)
+    if (detail) throw new Error(`Failed to update delivery date: ${detail}`)
+    throw err
+  }
+  if (!res.ok) {
+    let message = `${res.status} ${res.statusText}`
+    try {
+      const body = (await res.json()) as { error?: string; error_description?: string }
+      message = body.error_description || body.error || message
+    } catch {
+      // body wasn't JSON; keep default message
+    }
+    throw new Error(`Failed to update delivery date: ${message}`)
+  }
+  const json = (await res.json()) as { data: Order }
+  return json.data
+}

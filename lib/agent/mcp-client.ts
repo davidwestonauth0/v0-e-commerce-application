@@ -1,4 +1,5 @@
 import "server-only"
+import { cookies } from "next/headers"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { tool, jsonSchema, type Tool } from "ai"
@@ -8,11 +9,8 @@ interface TextContent {
   text: string
 }
 
-import { auth0 } from "@/lib/auth0"
-import { MCP_AUDIENCE } from "@/lib/mcp/config"
 import { getWebDpopKeyPair, signDpopProof } from "@/lib/dpop"
-
-const MCP_SCOPE = "openid profile email products:read orders:read orders:write"
+import { logAgentClaims } from "@/lib/agent/debug-claims"
 
 const APP_BASE_URL =
   process.env.APP_BASE_URL ||
@@ -24,15 +22,47 @@ interface McpSessionTools {
   close: () => Promise<void>
 }
 
+// Cookie names shared with the bridge routes
+// (app/api/auth/agent/mcp-bridge/{start,callback}/route.ts).
+export const AGENT_BRIDGE_STATE_COOKIE = "agent_bridge_state"
+export const AGENT_MCP_ACCESS_COOKIE = "agent_mcp_at"
+
+// Thrown when the agent needs an MCP-audience token for a signed-in shopper
+// but hasn't yet been bridged into "Maison Agent" (its own client, separate
+// from the shopper's "Maison" web session) via the redirect flow in
+// app/api/auth/agent/mcp-bridge/*. Callers should check for
+// AGENT_MCP_ACCESS_COOKIE up front rather than relying on this being thrown
+// mid-request — see app/api/agent/route.ts.
+export class AgentBridgeRequiredError extends Error {
+  constructor() {
+    super("Agent MCP bridge not established for this shopper")
+  }
+}
+
+// "Maison Agent" is a separate Auth0 client from the one the shopper is
+// actually logged into ("Maison") — deliberately so, per Auth0's Agents as
+// Principal model: it has its own registered agent identity, so tokens
+// issued through it carry act.sub = the agent alongside sub = the shopper,
+// distinct from the shopper's own direct calls (which never go through this
+// client). Refresh tokens are bound to the client that requested them, so
+// there's no way to get "Maison Agent" a token for this shopper except by
+// sending it through its own OAuth authorization step — done once via a
+// redirect (app/api/auth/agent/mcp-bridge/{start,callback}/route.ts).
+//
+// That exchange doesn't come back with a refresh_token for this client even
+// though offline_access is requested and allowed on the resource server —
+// every other prerequisite checks out, so this looks like a limitation of
+// agent-linked clients specifically (Agents as Principal is Early Access).
+// Rather than chase that, the callback stores the access token itself
+// (AGENT_MCP_ACCESS_COOKIE, cookie maxAge matching its ~24h expires_in) —
+// once it expires, the cookie just disappears and AgentDialog's silent
+// hidden-iframe bridge (or the initiate_agent_login fallback) re-runs.
 async function getMcpAccessToken(): Promise<string> {
-  if (!auth0) throw new Error("Auth0 is not configured")
-  if (!MCP_AUDIENCE) throw new Error("MCP_AUDIENCE is not configured")
-  const result = await auth0.getAccessToken({
-    audience: MCP_AUDIENCE,
-    scope: MCP_SCOPE,
-    refresh: true,
-  })
-  return result.token
+  const jar = await cookies()
+  const accessToken = jar.get(AGENT_MCP_ACCESS_COOKIE)?.value
+  if (!accessToken) throw new AgentBridgeRequiredError()
+  logAgentClaims("hop 1 reuse — mcp-client.getMcpAccessToken (Maison Agent)", accessToken)
+  return accessToken
 }
 
 /**

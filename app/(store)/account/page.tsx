@@ -193,6 +193,16 @@ export default async function AccountPage() {
                             day: "numeric",
                           })}
                         </p>
+                        {order.estimated_delivery_date && (
+                          <p className="text-sm text-muted-foreground">
+                            Estimated delivery:{" "}
+                            {new Date(order.estimated_delivery_date).toLocaleDateString("en-GB", {
+                              weekday: "long",
+                              day: "numeric",
+                              month: "long",
+                            })}
+                          </p>
+                        )}
                       </div>
                       <div className="flex items-center gap-3">
                         <Badge className={statusColors[order.status] || ""}>

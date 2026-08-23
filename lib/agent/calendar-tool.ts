@@ -82,6 +82,10 @@ export const scheduleDeliveryReminderTool = withCalendar(
 
       if (!response.ok) {
         const errText = await response.text().catch(() => "")
+        console.error(
+          `[calendar-tool] Google Calendar API error ${response.status}:`,
+          errText || response.statusText,
+        )
         throw new Error(
           `Google Calendar API error ${response.status}: ${errText || response.statusText}`,
         )

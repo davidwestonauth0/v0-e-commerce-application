@@ -29,13 +29,27 @@ export async function GET(request: NextRequest) {
       const supabase = await createClient()
       const auth0UserId = session.user.sub as string
 
-      const { data: guestCustomer } = await supabase
+      // .maybeSingle() errors out (and, unchecked, silently looks like "not
+      // found") if more than one row shares this guest_session_id — which
+      // shouldn't happen now that every order-placing path always mints a
+      // fresh id, but a defensive fallback beats an order vanishing again.
+      const { data: guestCustomers, error: guestLookupError } = await supabase
         .from("customers")
         .select("id")
         .eq("guest_session_id", guestSid)
         .eq("is_guest", true)
         .is("auth0_user_id", null)
-        .maybeSingle()
+        .order("created_at", { ascending: false })
+
+      if (guestLookupError) {
+        console.error("[claim-guest-order] guest customer lookup failed:", guestLookupError)
+      }
+      if (guestCustomers && guestCustomers.length > 1) {
+        console.warn(
+          `[claim-guest-order] ${guestCustomers.length} customer rows share guest_session_id ${guestSid} — claiming the most recent, leaving the rest orphaned.`,
+        )
+      }
+      const guestCustomer = guestCustomers?.[0] ?? null
 
       if (guestCustomer) {
         // customers.auth0_user_id is UNIQUE — if this OTP verification logged

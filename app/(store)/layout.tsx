@@ -28,7 +28,7 @@ export default async function StoreLayout({
         <Header user={user} initialLocale={initialLocale} />
         <main className="flex-1">{children}</main>
         <Footer />
-        {user && <AgentDialog />}
+        <AgentDialog isAuthenticated={Boolean(user)} />
       </div>
     </CartProvider>
   )

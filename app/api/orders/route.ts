@@ -7,6 +7,7 @@ import {
   OrdersAuthError,
 } from "@/lib/api/auth-orders"
 import type { CartItem } from "@/lib/types"
+import { roundCurrency } from "@/lib/utils"
 
 function generateOrderNumber(): string {
   const timestamp = Date.now().toString(36).toUpperCase()
@@ -127,10 +128,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: addressError.message }, { status: 500 })
   }
 
-  const subtotal = items.reduce((sum, item) => sum + item.unit_price * item.quantity, 0)
-  const tax = subtotal * 0.2
+  const subtotal = roundCurrency(items.reduce((sum, item) => sum + item.unit_price * item.quantity, 0))
+  const tax = roundCurrency(subtotal * 0.2)
   const shipping_cost = subtotal >= 100 ? 0 : 4.99
-  const total = subtotal + tax + shipping_cost
+  const total = roundCurrency(subtotal + tax + shipping_cost)
 
   const { data: order, error: orderError } = await supabase
     .from("orders")

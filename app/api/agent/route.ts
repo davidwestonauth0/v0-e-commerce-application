@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server"
+import { cookies } from "next/headers"
 import {
   streamText,
   tool,
@@ -25,20 +26,85 @@ import { setAIContext } from "@auth0/ai-vercel"
 import { errorSerializer, withInterruptions } from "@auth0/ai-vercel/interrupts"
 import { Auth0Interrupt, TokenVaultInterrupt } from "@auth0/ai/interrupts"
 
+import type { User } from "@auth0/nextjs-auth0/types"
+
 import { auth0, getUserWithClaims } from "@/lib/auth0"
 import { prefillFromUser } from "@/lib/checkout/prefill"
-import { openMcpSession } from "@/lib/agent/mcp-client"
+import { openMcpSession, AGENT_MCP_ACCESS_COOKIE } from "@/lib/agent/mcp-client"
 import { scheduleDeliveryReminderTool } from "@/lib/agent/calendar-tool"
+import { setDeliveryDateTool } from "@/lib/agent/delivery-date-tool"
 import { createPurchaseApprovalWrapper } from "@/lib/auth0-ai"
 import { lookupProductsForCart } from "@/lib/mcp/tools"
 import { createOrder } from "@/lib/api/orders-client"
+import {
+  createGuestProductTools,
+  createGuestOrderTool,
+  offerAccountCreationTool,
+} from "@/lib/agent/guest-tools"
+import { createInitiateAgentLoginTool } from "@/lib/agent/login-tool"
 
 const APPROVAL_THRESHOLD = Number(process.env.ORDER_APPROVAL_THRESHOLD ?? "500")
 
-function buildSystemPrompt(user: NonNullable<Parameters<typeof prefillFromUser>[0]>) {
+// Computes a few plausible delivery-date options (3-5 days out, matching the
+// standard shipping window) so the agent has concrete dates to offer rather
+// than reasoning about "today" itself, which LLMs don't reliably know unless
+// told. There's no real shipping-estimate logic in this app to draw from —
+// these are illustrative, not derived from actual carrier data.
+function buildDeliveryDateOptions(now: Date): string {
+  const weekday = new Intl.DateTimeFormat("en-GB", { weekday: "long" })
+  const dateFmt = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long" })
+  return [3, 4, 5]
+    .map((daysOut) => {
+      const d = new Date(now)
+      d.setDate(d.getDate() + daysOut)
+      return `${weekday.format(d)} ${dateFmt.format(d)} (${d.toISOString().slice(0, 10)})`
+    })
+    .join(", ")
+}
+
+function buildGuestSystemPrompt() {
+  return `You are MAISON's AI Shopping Assistant, helping customers browse and purchase premium fashion items.
+
+The customer is browsing as a guest — they are not signed in.
+
+You have access to:
+- Search and browse products by category, price, or keywords (query_products, check_stock).
+- Place a guest order (create_guest_order).
+
+Conversation style:
+- Be warm, concise, and fashion-savvy.
+- Ask for one piece of information at a time — never present a numbered list of questions.
+- When discussing a specific product that has an image_url in the tool result, embed it at the start of your message using markdown: ![product name](image_url). Use the exact URL from the tool result.
+- When a product has size options, ask about size first on its own line using this exact format so the UI renders them as buttons:
+  Sizes: XS · S · M · L · XL
+  Wait for the customer to pick a size before asking about colour.
+- When a product has colour options, ask about colour on its own line using the same format:
+  Colours: Black · White · Navy Blue
+
+Placing orders:
+- Before calling create_guest_order, collect one piece at a time, in this order: email, full name, and shipping address (address line 1, optional address line 2, city, state/county, postal code, country).
+- There is no purchase-approval flow for guests — always call create_guest_order directly, regardless of the order total.
+- Do not offer delivery date choices or calendar reminders — those tools aren't available to guests.
+
+After a guest order is placed successfully:
+- Call offer_account_creation with the customer's email, name, and the order_number.
+- Then tell the customer they can save their details for next time by creating a MAISON account with a passkey or a quick emailed code — the app will show them how right there in the chat.`
+}
+
+function buildBridgeNeededSystemPrompt() {
+  return `You are MAISON's AI Shopping Assistant. This shopper is signed in, but the assistant needs a one-time sign-in step before it can search products or place orders for them.
+
+Call initiate_agent_login immediately — don't try to answer their question first, and don't explain what's happening before calling it. Once you get its result back, briefly tell them to click the sign-in button that just appeared.`
+}
+
+function buildSystemPrompt(user: User | null, now: Date) {
+  if (!user) {
+    return buildGuestSystemPrompt()
+  }
   const name = user.name ?? user.email ?? "the customer"
   const email = user.email ?? null
   const profile = prefillFromUser(user)
+  const deliveryDateOptions = buildDeliveryDateOptions(now)
 
   const addressLines = profile.hasAddressClaim
     ? [
@@ -61,7 +127,7 @@ ${addressLines ? `${addressLines}\n` : ""}
 You have access to:
 - Search and browse products by category, price, or keywords (query_products, check_stock).
 - Place orders and check order history/status (get_customer_orders, get_order_status).
-- Schedule a Google Calendar reminder for an order delivery (schedule_delivery_reminder). Only use this when the user explicitly asks for a reminder.
+- Record a customer's chosen delivery date on their order (set_delivery_date) and schedule a Google Calendar reminder for it (schedule_delivery_reminder).
 
 Conversation style:
 - Be warm, concise, and fashion-savvy.
@@ -80,7 +146,13 @@ Placing orders:
 - For orders whose estimated total is £${APPROVAL_THRESHOLD} or less, use create_order directly.
 - For orders whose estimated total exceeds £${APPROVAL_THRESHOLD}, use create_order_high_value. An approval email will be sent to the account holder; tell the user and wait for them to respond before proceeding.
 
-Only schedule a delivery reminder after an order has been placed and the user explicitly asks for one.`
+After an order is successfully placed (not while waiting on a high-value approval):
+- Offer these delivery date options — ${deliveryDateOptions} — then present them on their own line using this exact format so the UI renders them as clickable buttons (human-friendly day + date only, no ISO date in this line):
+  Delivery date: Wednesday 26 August · Thursday 27 August · Friday 28 August
+  These are illustrative, not a real carrier estimate — don't present them as guaranteed.
+- As soon as they pick one, map it back to the matching YYYY-MM-DD from the list above and call set_delivery_date with the order_number and that date — do this regardless of what they decide about a calendar reminder.
+- Then separately ask if they'd also like a calendar reminder for that date.
+- If they say yes, call schedule_delivery_reminder with the order_number and the same date. If they say no or don't respond to the offer, don't call it — never schedule a reminder without an explicit yes.`
 }
 
 export async function POST(req: Request) {
@@ -88,20 +160,144 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Auth0 not configured" }, { status: 503 })
   }
   const session = await auth0.getSession()
-  if (!session?.user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-  }
-  const userWithClaims = await getUserWithClaims() ?? session.user
+  const userWithClaims: User | null = session?.user
+    ? ((await getUserWithClaims()) ?? session.user)
+    : null
 
-  const { id, messages } = (await req.json()) as {
+  const jar = await cookies()
+
+  // Guests get a fresh order-session id up front, before the streamed
+  // response is constructed — cookies() can't be mutated once the stream
+  // starts. Always mint a new one (never reuse whatever's already in the
+  // cookie) — same as submitGuestOrder for web checkout. Reusing a leftover
+  // guest_sid across separate orders put multiple customers rows under one
+  // guest_session_id, which broke claim-guest-order's .maybeSingle() lookup
+  // (multiple matches → Postgrest error → silently treated as "not found",
+  // so the order never got linked to the new account).
+  let guestSessionId: string | undefined
+  if (!userWithClaims) {
+    guestSessionId = crypto.randomUUID()
+    jar.set("guest_sid", guestSessionId, {
+      httpOnly: true,
+      sameSite: "lax",
+      maxAge: 3600,
+      path: "/",
+    })
+  }
+
+  const { id, messages, currentPageUrl } = (await req.json()) as {
     id?: string
     messages: UIMessage[]
+    currentPageUrl?: string
   }
   setAIContext({ threadID: id ?? crypto.randomUUID() })
 
-  const mcpSession = await openMcpSession()
+  // "Maison Agent" (the agent's own client, distinct from the shopper's
+  // "Maison" web session) needs its own bridged refresh token before it can
+  // reach MCP at all — see lib/agent/mcp-client.ts. AgentDialog fires a
+  // silent bridge attempt on open; this covers the case where that hasn't
+  // produced one yet (or failed) by the time a message is actually sent.
+  const needsAgentBridge = Boolean(userWithClaims) && !jar.get(AGENT_MCP_ACCESS_COOKIE)?.value
 
-  const withPurchaseApproval = createPurchaseApprovalWrapper(session.user.sub as string)
+  // MCP tool access requires the agent's own bridged token — never available
+  // to guests, and not yet available to a signed-in shopper mid-bridge.
+  const mcpSession = userWithClaims && !needsAgentBridge ? await openMcpSession() : null
+
+  const tools: Record<string, Tool> = needsAgentBridge
+    ? { initiate_agent_login: createInitiateAgentLoginTool(currentPageUrl ?? "/") }
+    : userWithClaims
+      ? buildAuthenticatedTools(session!.user.sub as string, mcpSession!)
+      : {
+          ...createGuestProductTools(),
+          create_guest_order: createGuestOrderTool(guestSessionId!),
+          offer_account_creation: offerAccountCreationTool,
+        }
+  console.log("[/api/agent] tools available to model:", Object.keys(tools))
+
+  const stream = createUIMessageStream<UIMessage>({
+    originalMessages: messages,
+    execute: withInterruptions(
+      async ({ writer }: { writer: UIMessageStreamWriter<UIMessage> }) => {
+        const modelMessages = await convertToModelMessages(messages)
+        const result = streamText({
+          model: agentModel,
+          system: needsAgentBridge
+            ? buildBridgeNeededSystemPrompt()
+            : buildSystemPrompt(userWithClaims, new Date()),
+          messages: modelMessages,
+          tools,
+          stopWhen: stepCountIs(15),
+          // Force tool calls the model shouldn't be "deciding" about at all —
+          // left to its judgment, it sometimes just narrates having done
+          // something (e.g. "the account creation prompt has been sent")
+          // without ever actually calling the tool, so nothing renders.
+          prepareStep: ({ steps }) => {
+            if (needsAgentBridge && steps.length === 0) {
+              return { toolChoice: { type: "tool" as const, toolName: "initiate_agent_login" } }
+            }
+            if (!userWithClaims) {
+              const alreadyOffered = steps.some((s) =>
+                s.toolResults.some((r) => r.toolName === "offer_account_creation"),
+              )
+              const justPlacedGuestOrder = steps[steps.length - 1]?.toolResults.some(
+                (r) =>
+                  r.toolName === "create_guest_order" &&
+                  Boolean((r.output as { success?: boolean } | undefined)?.success),
+              )
+              if (justPlacedGuestOrder && !alreadyOffered) {
+                return { toolChoice: { type: "tool" as const, toolName: "offer_account_creation" } }
+              }
+            }
+            return {}
+          },
+        })
+        writer.merge(result.toUIMessageStream({
+          sendReasoning: true,
+          onError: (error) => {
+            // streamText packages tool execution errors as tool-error parts,
+            // which never reach createUIMessageStream.onError / errorSerializer.
+            // Re-throw Auth0Interrupts so they escape as stream-level errors,
+            // which errorSerializer can serialize as AUTH0_AI_INTERRUPTION:...
+            // for useInterruptions to catch on the client.
+            // Use behavior:"reload" for TokenVaultInterrupt so resume() calls
+            // regenerate() instead of addToolResult (toolCallId is unavailable here).
+            if (error instanceof Auth0Interrupt) {
+              const interrupt = error instanceof TokenVaultInterrupt
+                ? new TokenVaultInterrupt(error.message, {
+                    connection: error.connection,
+                    scopes: error.scopes,
+                    requiredScopes: error.requiredScopes,
+                    authorizationParams: error.authorizationParams,
+                    behavior: "reload",
+                  })
+                : error
+              const wrapper = new Error(interrupt.message)
+              ;(wrapper as unknown as { cause: Auth0Interrupt }).cause = interrupt
+              throw wrapper
+            }
+            return `Tool error: ${error instanceof Error ? error.message : String(error)}`
+          },
+        }))
+      },
+      { messages, tools: tools as unknown as Record<string, unknown> },
+    ),
+    onError: errorSerializer((err: unknown) => {
+      console.error("[/api/agent] error:", err)
+      return `Agent error: ${(err as Error).message}`
+    }),
+    onFinish: async () => {
+      if (mcpSession) await mcpSession.close()
+    },
+  })
+
+  return createUIMessageStreamResponse({ stream })
+}
+
+function buildAuthenticatedTools(
+  userSub: string,
+  mcpSession: Awaited<ReturnType<typeof openMcpSession>>,
+): Record<string, Tool> {
+  const withPurchaseApproval = createPurchaseApprovalWrapper(userSub)
   const createOrderHighValue = withPurchaseApproval(
     tool({
       description:
@@ -182,64 +378,11 @@ export async function POST(req: Request) {
       }
     : undefined
 
-  const tools: Record<string, Tool> = {
+  return {
     ...mcpSession.tools,
     ...(createOrderDirect ? { create_order: createOrderDirect } : {}),
     create_order_high_value: createOrderHighValue,
     schedule_delivery_reminder: scheduleDeliveryReminderTool,
+    set_delivery_date: setDeliveryDateTool,
   }
-  console.log("[/api/agent] tools available to model:", Object.keys(tools))
-
-  const stream = createUIMessageStream<UIMessage>({
-    originalMessages: messages,
-    execute: withInterruptions(
-      async ({ writer }: { writer: UIMessageStreamWriter<UIMessage> }) => {
-        const modelMessages = await convertToModelMessages(messages)
-        const result = streamText({
-          model: agentModel,
-          system: buildSystemPrompt(userWithClaims),
-          messages: modelMessages,
-          tools,
-          stopWhen: stepCountIs(15),
-        })
-        writer.merge(result.toUIMessageStream({
-          sendReasoning: true,
-          onError: (error) => {
-            // streamText packages tool execution errors as tool-error parts,
-            // which never reach createUIMessageStream.onError / errorSerializer.
-            // Re-throw Auth0Interrupts so they escape as stream-level errors,
-            // which errorSerializer can serialize as AUTH0_AI_INTERRUPTION:...
-            // for useInterruptions to catch on the client.
-            // Use behavior:"reload" for TokenVaultInterrupt so resume() calls
-            // regenerate() instead of addToolResult (toolCallId is unavailable here).
-            if (error instanceof Auth0Interrupt) {
-              const interrupt = error instanceof TokenVaultInterrupt
-                ? new TokenVaultInterrupt(error.message, {
-                    connection: error.connection,
-                    scopes: error.scopes,
-                    requiredScopes: error.requiredScopes,
-                    authorizationParams: error.authorizationParams,
-                    behavior: "reload",
-                  })
-                : error
-              const wrapper = new Error(interrupt.message)
-              ;(wrapper as unknown as { cause: Auth0Interrupt }).cause = interrupt
-              throw wrapper
-            }
-            return `Tool error: ${error instanceof Error ? error.message : String(error)}`
-          },
-        }))
-      },
-      { messages, tools: tools as unknown as Record<string, unknown> },
-    ),
-    onError: errorSerializer((err: unknown) => {
-      console.error("[/api/agent] error:", err)
-      return `Agent error: ${(err as Error).message}`
-    }),
-    onFinish: async () => {
-      await mcpSession.close()
-    },
-  })
-
-  return createUIMessageStreamResponse({ stream })
 }

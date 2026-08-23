@@ -382,6 +382,35 @@ export function AgentChat() {
     (AccessDeniedInterrupt.isInterrupt(toolInterrupt) ||
       AuthorizationRequestExpiredInterrupt.isInterrupt(toolInterrupt))
 
+  // Auto-retry countdown for CIBA polling — the interrupt carries the real
+  // interval Auth0 assigned (request.interval, from the CIBA /bc-authorize
+  // response), so this reflects the actual next-poll timing rather than a
+  // guess. cibaResumedRef guards against firing resume() more than once for
+  // the same interrupt instance (e.g. React dev double-invoke).
+  const [cibaSecondsLeft, setCibaSecondsLeft] = useState<number | null>(null)
+  const cibaResumedRef = useRef(false)
+
+  useEffect(() => {
+    if (!interruptIsCIBAPending || !toolInterrupt) {
+      setCibaSecondsLeft(null)
+      return
+    }
+    cibaResumedRef.current = false
+    const interval = Number((toolInterrupt as { request?: { interval?: number } }).request?.interval) || 5
+    setCibaSecondsLeft(interval)
+    const tick = setInterval(() => {
+      setCibaSecondsLeft((prev) => (prev !== null && prev > 0 ? prev - 1 : 0))
+    }, 1000)
+    return () => clearInterval(tick)
+  }, [toolInterrupt, interruptIsCIBAPending])
+
+  useEffect(() => {
+    if (cibaSecondsLeft === 0 && interruptIsCIBAPending && toolInterrupt && !cibaResumedRef.current) {
+      cibaResumedRef.current = true
+      toolInterrupt.resume()
+    }
+  }, [cibaSecondsLeft, interruptIsCIBAPending, toolInterrupt])
+
   return (
     <div className="flex flex-col h-full overflow-hidden">
       {/* Messages */}
@@ -479,13 +508,27 @@ export function AgentChat() {
                     Purchase approval required
                   </div>
                   <p className="text-xs text-muted-foreground mb-3">
-                    An approval email has been sent. Once you&apos;ve approved the purchase, click
-                    below to continue.
+                    An approval email has been sent. This checks automatically — no need to do
+                    anything once you&apos;ve approved it.
                   </p>
-                  <Button size="sm" onClick={() => toolInterrupt!.resume()}>
-                    <Clock className="h-3.5 w-3.5 mr-1.5" />
-                    I approved it — continue
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        cibaResumedRef.current = true
+                        toolInterrupt!.resume()
+                      }}
+                    >
+                      <Clock className="h-3.5 w-3.5 mr-1.5" />
+                      Check now
+                    </Button>
+                    {cibaSecondsLeft !== null && (
+                      <span className="text-xs text-muted-foreground">
+                        Checking again in {cibaSecondsLeft}s…
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
             )}

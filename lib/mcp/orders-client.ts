@@ -134,6 +134,17 @@ export interface OrdersApiOrderItem {
   total_price: number
 }
 
+export interface OrdersApiAddress {
+  first_name: string
+  last_name: string
+  address_line1: string
+  address_line2: string | null
+  city: string
+  state: string | null
+  postal_code: string
+  country: string
+}
+
 export interface OrdersApiOrder {
   id: string
   order_number: string
@@ -145,6 +156,7 @@ export interface OrdersApiOrder {
   total: number
   created_at: string
   order_items: OrdersApiOrderItem[]
+  shipping_address: OrdersApiAddress | null
 }
 
 export interface CreateOrderInput {

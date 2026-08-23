@@ -345,6 +345,7 @@ export function registerTools(server: McpServer) {
             shipping_cost: order.shipping_cost,
             total: order.total,
             created_at: order.created_at,
+            shipping_address: order.shipping_address,
             items: order.order_items.map((i) => ({
               product_name: i.product_name,
               quantity: i.quantity,
@@ -385,6 +386,7 @@ export function registerTools(server: McpServer) {
               total: o.total,
               created_at: o.created_at,
               items_count: o.order_items.length,
+              shipping_address: o.shipping_address,
             })),
           })
         } catch (error) {

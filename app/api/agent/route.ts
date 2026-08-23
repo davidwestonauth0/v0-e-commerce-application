@@ -30,12 +30,12 @@ import type { User } from "@auth0/nextjs-auth0/types"
 
 import { auth0, getUserWithClaims } from "@/lib/auth0"
 import { prefillFromUser } from "@/lib/checkout/prefill"
-import { openMcpSession, AGENT_MCP_ACCESS_COOKIE } from "@/lib/agent/mcp-client"
+import { openMcpSession, getMcpAccessToken, AGENT_MCP_ACCESS_COOKIE } from "@/lib/agent/mcp-client"
 import { scheduleDeliveryReminderTool } from "@/lib/agent/calendar-tool"
 import { setDeliveryDateTool } from "@/lib/agent/delivery-date-tool"
 import { createPurchaseApprovalWrapper } from "@/lib/auth0-ai"
 import { lookupProductsForCart } from "@/lib/mcp/tools"
-import { createOrder } from "@/lib/api/orders-client"
+import { mcpCreateOrder } from "@/lib/mcp/orders-client"
 import {
   createGuestProductTools,
   createGuestOrderTool,
@@ -202,11 +202,16 @@ export async function POST(req: Request) {
   // MCP tool access requires the agent's own bridged token — never available
   // to guests, and not yet available to a signed-in shopper mid-bridge.
   const mcpSession = userWithClaims && !needsAgentBridge ? await openMcpSession() : null
+  // Same bridged token, exposed raw so create_order/create_order_high_value
+  // can call mcpCreateOrder() directly — the actual OBO-exchange-and-POST
+  // helper, not the MCP tool wrapper, which has its own CIBA-triggering
+  // logic baked in (see buildAuthenticatedTools).
+  const mcpAccessToken = userWithClaims && !needsAgentBridge ? await getMcpAccessToken() : null
 
   const tools: Record<string, Tool> = needsAgentBridge
     ? { initiate_agent_login: createInitiateAgentLoginTool(currentPageUrl ?? "/") }
     : userWithClaims
-      ? buildAuthenticatedTools(session!.user.sub as string, mcpSession!)
+      ? buildAuthenticatedTools(session!.user.sub as string, mcpSession!, mcpAccessToken!)
       : {
           ...createGuestProductTools(),
           create_guest_order: createGuestOrderTool(guestSessionId!),
@@ -219,6 +224,16 @@ export async function POST(req: Request) {
     execute: withInterruptions(
       async ({ writer }: { writer: UIMessageStreamWriter<UIMessage> }) => {
         const modelMessages = await convertToModelMessages(messages)
+        // toUIMessageStream's onError only receives the raw thrown error, with
+        // no toolCallId/toolName/input alongside it — but errorSerializer (and
+        // the client's addToolResult-based resume) needs those to attach the
+        // result to the right tool-call part. onToolCallFinish gets the full
+        // TypedToolCall alongside the same error reference, so stash it here
+        // and look it up by error identity down in onError.
+        const toolCallErrorInfo = new WeakMap<
+          object,
+          { toolCallId: string; toolName: string; input: unknown }
+        >()
         const result = streamText({
           model: agentModel,
           system: needsAgentBridge
@@ -227,6 +242,15 @@ export async function POST(req: Request) {
           messages: modelMessages,
           tools,
           stopWhen: stepCountIs(15),
+          experimental_onToolCallFinish: (event) => {
+            if (!event.success && event.error && typeof event.error === "object") {
+              toolCallErrorInfo.set(event.error, {
+                toolCallId: event.toolCall.toolCallId,
+                toolName: event.toolCall.toolName,
+                input: event.toolCall.input,
+              })
+            }
+          },
           // Force tool calls the model shouldn't be "deciding" about at all —
           // left to its judgment, it sometimes just narrates having done
           // something (e.g. "the account creation prompt has been sent")
@@ -260,7 +284,13 @@ export async function POST(req: Request) {
             // which errorSerializer can serialize as AUTH0_AI_INTERRUPTION:...
             // for useInterruptions to catch on the client.
             // Use behavior:"reload" for TokenVaultInterrupt so resume() calls
-            // regenerate() instead of addToolResult (toolCallId is unavailable here).
+            // regenerate() instead of addToolResult. For interrupts that DO
+            // rely on addToolResult (no "reload" override available — e.g.
+            // CIBA's AuthorizationPendingInterrupt), errorSerializer needs
+            // toolCallId/toolName/toolArgs on the thrown error itself; attach
+            // them from the onToolCallFinish lookup so the client's resume()
+            // can target the right tool-call part instead of leaving it
+            // dangling (which surfaces later as AI_MissingToolResultsError).
             if (error instanceof Auth0Interrupt) {
               const interrupt = error instanceof TokenVaultInterrupt
                 ? new TokenVaultInterrupt(error.message, {
@@ -271,8 +301,19 @@ export async function POST(req: Request) {
                     behavior: "reload",
                   })
                 : error
-              const wrapper = new Error(interrupt.message)
-              ;(wrapper as unknown as { cause: Auth0Interrupt }).cause = interrupt
+              const wrapper = new Error(interrupt.message) as Error & {
+                cause: Auth0Interrupt
+                toolCallId?: string
+                toolName?: string
+                toolArgs?: unknown
+              }
+              wrapper.cause = interrupt
+              const callInfo = toolCallErrorInfo.get(error)
+              if (callInfo) {
+                wrapper.toolCallId = callInfo.toolCallId
+                wrapper.toolName = callInfo.toolName
+                wrapper.toolArgs = callInfo.input
+              }
               throw wrapper
             }
             return `Tool error: ${error instanceof Error ? error.message : String(error)}`
@@ -296,6 +337,7 @@ export async function POST(req: Request) {
 function buildAuthenticatedTools(
   userSub: string,
   mcpSession: Awaited<ReturnType<typeof openMcpSession>>,
+  mcpAccessToken: string,
 ): Record<string, Tool> {
   const withPurchaseApproval = createPurchaseApprovalWrapper(userSub)
   const createOrderHighValue = withPurchaseApproval(
@@ -328,7 +370,7 @@ function buildAuthenticatedTools(
       }),
       execute: async ({ estimated_total: _total, items, shipping_address }) => {
         const enrichedItems = await lookupProductsForCart(items)
-        const order = await createOrder({
+        const order = await mcpCreateOrder(mcpAccessToken, {
           items: enrichedItems,
           shipping_address: { ...shipping_address, country: shipping_address.country ?? "GB" },
         })
@@ -343,9 +385,12 @@ function buildAuthenticatedTools(
     }),
   )
 
-  // Shadow the MCP create_order with a direct implementation that never
-  // triggers CIBA. The MCP tool's own threshold check would send an approval
-  // email independently of withPurchaseApproval, causing duplicate emails.
+  // Shadow the MCP create_order *tool* with a direct implementation that
+  // never triggers CIBA — the tool wrapper's own threshold check would send
+  // an approval email independently of withPurchaseApproval, causing
+  // duplicate emails. This still calls mcpCreateOrder(), the same
+  // OBO-exchange-and-POST helper the tool itself uses underneath — only the
+  // wrapper (and its bundled CIBA logic) is bypassed, not the exchange.
   const mcpCreateOrderTool = mcpSession.tools["create_order"]
   const createOrderDirect: Tool | undefined = mcpCreateOrderTool
     ? {
@@ -363,7 +408,7 @@ function buildAuthenticatedTools(
               message: `Order total £${estimatedTotal.toFixed(2)} exceeds the approval limit. Use create_order_high_value to place this order.`,
             }
           }
-          const order = await createOrder({
+          const order = await mcpCreateOrder(mcpAccessToken, {
             items: enrichedItems,
             shipping_address: { ...args.shipping_address, country: args.shipping_address.country ?? "GB" },
           })

@@ -42,7 +42,8 @@ export async function GET(request: Request) {
     .from("orders")
     .select(`
       *,
-      order_items (*)
+      order_items (*),
+      shipping_address:addresses!shipping_address_id (*)
     `)
     .eq("customer_id", customer.id)
     .order("created_at", { ascending: false })

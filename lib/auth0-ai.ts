@@ -111,9 +111,14 @@ export function createPurchaseApprovalWrapper(userSub: string) {
     audience: ORDERS_AUDIENCE || undefined,
     scopes: ["openid"],
     requestedExpiry: 3600,
-    // Polling mode: SDK polls in the background until the user approves the
-    // email, then calls execute automatically. No interrupt is thrown and no
-    // persistent store is needed between requests.
-    onAuthorizationRequest: async () => {},
+    // Interrupt mode (the default — no onAuthorizationRequest override):
+    // throws AuthorizationPendingInterrupt back to the client instead of
+    // blocking the tool call while polling silently. Lets AgentChat.tsx show
+    // a real "next check in Xs" countdown (from the interrupt's own
+    // nextRetryInterval()) and auto-resume, instead of a single opaque wait.
+    // Needs the pending auth request to survive between the initial call and
+    // each resume() — separate HTTP requests — which the default in-memory
+    // store handles fine for this single-process setup; a multi-instance
+    // production deployment would need a durable store instead.
   })
 }

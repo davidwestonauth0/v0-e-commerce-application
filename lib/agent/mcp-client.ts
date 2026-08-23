@@ -57,7 +57,7 @@ export class AgentBridgeRequiredError extends Error {
 // (AGENT_MCP_ACCESS_COOKIE, cookie maxAge matching its ~24h expires_in) —
 // once it expires, the cookie just disappears and AgentDialog's silent
 // hidden-iframe bridge (or the initiate_agent_login fallback) re-runs.
-async function getMcpAccessToken(): Promise<string> {
+export async function getMcpAccessToken(): Promise<string> {
   const jar = await cookies()
   const accessToken = jar.get(AGENT_MCP_ACCESS_COOKIE)?.value
   if (!accessToken) throw new AgentBridgeRequiredError()

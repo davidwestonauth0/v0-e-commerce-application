@@ -126,13 +126,13 @@ export default async function AccountPage() {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {/* Plain <a> — /auth/login and /auth/logout are handled by Auth0
-                middleware and return a redirect; Next.js <Link> would soft-fetch
-                the RSC payload and the redirect would be swallowed. The
-                `prompt_profile=manage` parameter is forwarded to /authorize and
-                picked up by an Auth0 Form on the tenant side. */}
+            {/* Links straight to the tenant's Universal Portal profile page
+                rather than through /auth/login's prompt_profile=manage flow —
+                the portal handles its own auth (redirecting to login first if
+                the shopper doesn't already have a session there). Plain <a>,
+                not Next.js <Link>, since this is cross-origin. */}
             <Button asChild variant="outline">
-              <a href="/auth/login?prompt_profile=manage&returnTo=/account">
+              <a href="https://login.maison.westondemos.co.uk/portals/my-portal/pages/profile">
                 Manage my account
               </a>
             </Button>

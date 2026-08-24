@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { ShoppingBag, User, Menu, Search, X } from "lucide-react"
+import { ShoppingBag, User, Menu, Search, X, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Sheet, SheetContent, SheetTrigger, SheetTitle } from "@/components/ui/sheet"
@@ -17,6 +17,7 @@ interface HeaderProps {
     email?: string | null
   } | null
   initialLocale: LocaleCode
+  isImpersonationAdmin?: boolean
 }
 
 const categories = [
@@ -28,7 +29,7 @@ const categories = [
   { name: "Accessories", href: "/shop?category=accessories" },
 ]
 
-export function Header({ user, initialLocale }: HeaderProps) {
+export function Header({ user, initialLocale, isImpersonationAdmin }: HeaderProps) {
   const { itemCount } = useCart()
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
@@ -120,6 +121,17 @@ export function Header({ user, initialLocale }: HeaderProps) {
                 <Search className="h-5 w-5" />
                 <span className="sr-only">Search</span>
               </Button>
+            )}
+
+            {/* Support-agent admin link — only rendered when the roles claim
+                on the session's ID token includes IMPERSONATION_ROLE */}
+            {isImpersonationAdmin && (
+              <Link href="/admin/impersonate">
+                <Button variant="ghost" size="icon" title="Impersonate a user">
+                  <ShieldCheck className="h-5 w-5" />
+                  <span className="sr-only">Impersonate a user</span>
+                </Button>
+              </Link>
             )}
 
             {/* Account */}

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { auth0 } from "@/lib/auth0"
 import { LOCALE_COOKIE, isSupportedLocale, resolveLocaleFromAcceptLanguage } from "@/lib/i18n"
+import { AGENT_MCP_ACCESS_COOKIE } from "@/lib/agent/mcp-client"
 
 // Injects a fresh correlation_id into /auth/login requests that don't already
 // carry one, so every Auth0 redirect is traceable in tenant logs via
@@ -35,6 +36,17 @@ function withUiLocales(request: NextRequest): NextRequest {
 // from login.maison.westondemos.co.uk due to how undici is configured in the
 // Turbopack dev sandbox.
 
+// The agent bridge cookie (lib/agent/mcp-client.ts) isn't part of the Auth0
+// SDK's own session state, so its logout doesn't clear it — without this the
+// cookie would outlive the session that produced it, and the next sign-in
+// (as the same or a different user) could reuse a stale, since-invalid sub.
+function clearAgentBridgeCookie(request: NextRequest, response: NextResponse): NextResponse {
+  if (request.nextUrl.pathname === "/auth/logout") {
+    response.cookies.set(AGENT_MCP_ACCESS_COOKIE, "", { path: "/", maxAge: 0 })
+  }
+  return response
+}
+
 export async function GET(request: NextRequest) {
   if (!auth0) {
     return new NextResponse("Auth0 is not configured.", { status: 503 })
@@ -55,12 +67,14 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(errorUrl)
   }
 
-  return auth0.middleware(withUiLocales(withCorrelationId(request)))
+  const response = await auth0.middleware(withUiLocales(withCorrelationId(request)))
+  return clearAgentBridgeCookie(request, response)
 }
 
 export async function POST(request: NextRequest) {
   if (!auth0) {
     return new NextResponse("Auth0 is not configured.", { status: 503 })
   }
-  return auth0.middleware(withUiLocales(withCorrelationId(request)))
+  const response = await auth0.middleware(withUiLocales(withCorrelationId(request)))
+  return clearAgentBridgeCookie(request, response)
 }

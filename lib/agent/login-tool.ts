@@ -1,7 +1,7 @@
 import { tool, type Tool } from "ai"
 import { z } from "zod"
 
-// Pure pass-through signal, same pattern as offer_account_creation
+// Pure pass-through signal, same pattern as start_guest_login
 // (lib/agent/guest-tools.ts) — its only purpose is a structured tool-output
 // the frontend can key off to render a "Sign in to continue" button that
 // does a real top-level redirect through app/api/auth/agent/mcp-bridge/start.

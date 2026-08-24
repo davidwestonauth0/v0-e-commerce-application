@@ -1,6 +1,8 @@
 import "server-only"
 import { Auth0AI, getAccessTokenFromTokenVault } from "@auth0/ai-vercel"
 import type { AuthorizationDetails } from "@auth0/ai"
+import { AccessDeniedInterrupt, AsyncAuthorizationInterrupt } from "@auth0/ai/interrupts"
+import { getAgentRequestContext } from "@/lib/agent/request-context"
 
 import { auth0, ORDERS_AUDIENCE } from "@/lib/auth0"
 import { AccessTokenForConnectionError } from "@auth0/nextjs-auth0/errors"
@@ -59,9 +61,9 @@ export const withCalendar = auth0AI.withTokenVault({
 export const getGoogleAccessToken = async () => getAccessTokenFromTokenVault()
 
 /**
- * Returns a ToolWrapper that gates a Vercel AI tool behind CIBA async
- * authorization. Auth0 emails the user with an approve/deny link; the agent
- * is interrupted until the user responds.
+ * Gates a Vercel AI tool behind CIBA async authorization. Auth0 emails the
+ * user with an approve/deny link; the agent is interrupted until the user
+ * responds.
  *
  * `requestedExpiry > 300` routes the notification through the email channel
  * instead of Guardian mobile push.
@@ -73,6 +75,27 @@ export const getGoogleAccessToken = async () => getAccessTokenFromTokenVault()
  * The `authorization_details` type "purchase_order" must be registered as an
  * allowed RAR type on the Auth0 tenant (Dashboard → APIs → your API →
  * Authorization Details Types).
+ *
+ * Built ONCE at module load, not per-request/per-user — this used to be a
+ * factory function called fresh on every request (createPurchaseApprovalWrapper(userSub)),
+ * which was the actual cause of every CIBA poll minting a brand new request
+ * (and a brand new approval email) instead of checking the one already in
+ * flight. `auth0AI.withAsyncAuthorization()` constructs a fresh
+ * AsyncAuthorizer — and therefore a fresh AuthenticationClient — on every
+ * call, and @auth0/ai's AsyncAuthorizerBase.getInstanceID() derives the
+ * pending-request lookup key from `stableHash({ auth0: this.auth0, ... })`.
+ * stable-hash's own algorithm (node_modules/stable-hash/dist/index.js) only
+ * does real structural hashing for plain Object/Array — any class instance
+ * (including AuthenticationClient) falls through to an auto-incrementing
+ * counter cached by object *reference*, not by value. A fresh
+ * AuthenticationClient every request means a fresh, never-matching counter
+ * every request, so the "is there already a pending request for this poll"
+ * lookup always missed.
+ *
+ * userID can no longer be a closure argument now that this is built once —
+ * it reads the current request's user from lib/agent/request-context.ts
+ * instead (app/api/agent/route.ts wraps the request in
+ * runWithAgentRequestContext before this can be invoked).
  */
 
 interface PurchaseToolInput {
@@ -81,9 +104,16 @@ interface PurchaseToolInput {
   shipping_address?: { first_name?: string; last_name?: string }
 }
 
-export function createPurchaseApprovalWrapper(userSub: string) {
-  return auth0AI.withAsyncAuthorization({
-    userID: userSub,
+export const createOrderHighValueAuthorizer = auth0AI.withAsyncAuthorization({
+    userID: () => {
+      const userSub = getAgentRequestContext()?.userSub
+      if (!userSub) {
+        throw new Error(
+          "No userSub in agent request context — runWithAgentRequestContext must wrap this call",
+        )
+      }
+      return userSub
+    },
     bindingMessage: (toolInput: PurchaseToolInput) => {
       const total = Number(toolInput?.estimated_total ?? 0)
       return `Approve: GBP ${total.toFixed(2)}`
@@ -109,16 +139,50 @@ export function createPurchaseApprovalWrapper(userSub: string) {
       ]
     },
     audience: ORDERS_AUDIENCE || undefined,
-    scopes: ["openid"],
+    // orders:read/write so the CIBA-issued token itself can call the Orders
+    // API directly (via getAsyncAuthorizationCredentials()) once approved,
+    // instead of discarding it and reusing an unrelated MCP-bridge token.
+    scopes: ["openid", "orders:read", "orders:write"],
     requestedExpiry: 3600,
     // Interrupt mode (the default — no onAuthorizationRequest override):
     // throws AuthorizationPendingInterrupt back to the client instead of
-    // blocking the tool call while polling silently. Lets AgentChat.tsx show
-    // a real "next check in Xs" countdown (from the interrupt's own
-    // nextRetryInterval()) and auto-resume, instead of a single opaque wait.
+    // blocking the tool call while polling silently, so AgentChat.tsx can
+    // show a real "next check in Xs" countdown (from the interrupt's own
+    // nextRetryInterval()) and auto-resume. This was tried before and
+    // abandoned over a real bug in @auth0/ai-vercel's invokeTools() (it drops
+    // toolCallId/toolName/input from repeat-interrupt errors, breaking
+    // addToolResult-based resume from the 2nd poll onward) — fixed on our
+    // side in app/api/agent/route.ts's resumeInterruptedTool(), which
+    // reattaches those fields itself before they'd otherwise reach
+    // errorSerializer empty. No SDK upgrade fixes this; confirmed still
+    // present in @auth0/ai-vercel's latest release (5.1.1) and on main.
+    //
     // Needs the pending auth request to survive between the initial call and
     // each resume() — separate HTTP requests — which the default in-memory
     // store handles fine for this single-process setup; a multi-instance
     // production deployment would need a durable store instead.
-  })
-}
+    //
+    // Without this, any non-pending failure (access denied, request expired,
+    // CIBA request itself failing, ...) is just *returned* as the tool's
+    // result rather than thrown — nothing gets logged, and the model, staring
+    // at a raw Error object as if it were a normal result, fabricates a
+    // plausible-sounding cover story instead of reporting what really happened.
+    onUnauthorized: async (err: Error | AsyncAuthorizationInterrupt) => {
+      if (err instanceof AccessDeniedInterrupt) {
+        // Explicit user rejection — not an error, so log at info level and
+        // give the model an honest "declined" result rather than "failed".
+        console.log("[create_order_high_value] purchase approval denied by user:", err.message)
+        return {
+          success: false,
+          denied: true,
+          message: "The account holder declined to approve this purchase.",
+        }
+      }
+      console.error("[create_order_high_value] authorization did not succeed:", err)
+      return {
+        success: false,
+        error: err.message || "Purchase approval failed",
+        message: `Could not complete the approval: ${err.message || "unknown error"}. Please try again or contact support.`,
+      }
+    },
+})

@@ -1,11 +1,13 @@
 import { cookies, headers } from "next/headers"
-import { getUser } from "@/lib/auth0"
+import { getUserWithClaims } from "@/lib/auth0"
+import { userHasImpersonationRole } from "@/lib/admin/impersonation"
 import { Header } from "@/components/store/header"
 import { Footer } from "@/components/store/footer"
 import { CartProvider } from "@/lib/cart-context"
 import { AgentDialog } from "@/components/agent/AgentDialog"
 import { SessionRefresher } from "@/components/store/session-refresher"
 import { AnonymousSessionCleanup } from "@/components/store/anonymous-session-cleanup"
+import { ImpersonationBanner } from "@/components/admin/impersonation-banner"
 import { LOCALE_COOKIE, isSupportedLocale, resolveLocaleFromAcceptLanguage } from "@/lib/i18n"
 
 export default async function StoreLayout({
@@ -13,7 +15,11 @@ export default async function StoreLayout({
 }: {
   children: React.ReactNode
 }) {
-  const user = await getUser()
+  const user = await getUserWithClaims()
+  const isImpersonationAdmin = userHasImpersonationRole(user)
+  // Set by custom-token-exchange-impersonation.js's setActor() call — present
+  // only on a delegated Session Delegation session, never on a normal login.
+  const actingAs = user?.act as { sub?: string; email?: string } | undefined
 
   const cookieLocale = (await cookies()).get(LOCALE_COOKIE)?.value
   const initialLocale = isSupportedLocale(cookieLocale)
@@ -25,7 +31,13 @@ export default async function StoreLayout({
       <SessionRefresher />
       <AnonymousSessionCleanup isAuthenticated={Boolean(user)} />
       <div className="flex min-h-screen flex-col">
-        <Header user={user} initialLocale={initialLocale} />
+        {actingAs && (
+          <ImpersonationBanner
+            targetName={user?.name || user?.email || "this user"}
+            actorEmail={actingAs.email}
+          />
+        )}
+        <Header user={user} initialLocale={initialLocale} isImpersonationAdmin={isImpersonationAdmin} />
         <main className="flex-1">{children}</main>
         <Footer />
         <AgentDialog isAuthenticated={Boolean(user)} />

@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
+import { AddressAutocompleteInput } from "@/components/address-autocomplete-input"
 import { useCart } from "@/lib/cart-context"
 import { toast } from "sonner"
 import { FieldGroup, Field, FieldLabel } from "@/components/ui/field"
@@ -308,10 +309,19 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
             </FieldGroup>
             <Field>
               <FieldLabel>Address</FieldLabel>
-              <Input
+              <AddressAutocompleteInput
                 required
                 value={formData.address_line1}
-                onChange={(e) => handleChange("address_line1", e.target.value)}
+                onChange={(value) => handleChange("address_line1", value)}
+                onAddressSelect={(address) => {
+                  setFormData((prev) => ({
+                    ...prev,
+                    address_line1: address.address_line1,
+                    city: address.city || prev.city,
+                    state: address.state || prev.state,
+                    postal_code: address.postal_code || prev.postal_code,
+                  }))
+                }}
                 placeholder="Street address"
               />
             </Field>

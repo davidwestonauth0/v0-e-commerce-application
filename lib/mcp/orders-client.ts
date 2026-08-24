@@ -64,6 +64,11 @@ async function exchangeUserTokenForOrders(userMcpToken: string): Promise<Exchang
     return cached
   }
 
+  // Log what's actually being submitted as subject_token before the exchange
+  // call — the only visibility we have when Auth0 rejects it (e.g. "The user
+  // is not found") without echoing back which subject/actor it looked at.
+  logAgentClaims("hop 2 subject_token — MCP→Orders exchange request", userMcpToken)
+
   const keyPair = await getMcpDpopKeyPair()
   const tokenUrl = `https://${AUTH0_DOMAIN}/oauth/token`
   const dpop = await signDpopProof({ keyPair, htm: "POST", htu: tokenUrl })
@@ -83,6 +88,19 @@ async function exchangeUserTokenForOrders(userMcpToken: string): Promise<Exchang
     client_secret: clientSecret,
   })
 
+  // Full request debug (everything except client_secret) — to confirm
+  // exactly which client, grant, and token shape is being sent to /oauth/token.
+  console.log("[orders-client] OBO exchange request:", {
+    url: tokenUrl,
+    grant_type: params.get("grant_type"),
+    subject_token_type: params.get("subject_token_type"),
+    requested_token_type: params.get("requested_token_type"),
+    audience: params.get("audience"),
+    scope: params.get("scope"),
+    client_id: clientId,
+    subject_token: userMcpToken,
+  })
+
   const res = await fetch(tokenUrl, {
     method: "POST",
     headers: {
@@ -96,12 +114,19 @@ async function exchangeUserTokenForOrders(userMcpToken: string): Promise<Exchang
 
   if (!res.ok) {
     let detail = `${res.status} ${res.statusText}`
+    let rawBody = ""
     try {
-      const body = (await res.json()) as { error?: string; error_description?: string }
+      rawBody = await res.text()
+      const body = JSON.parse(rawBody) as { error?: string; error_description?: string }
       detail = body.error_description || body.error || detail
     } catch {
       /* ignore */
     }
+    console.error("[orders-client] OBO exchange failed response:", {
+      status: res.status,
+      statusText: res.statusText,
+      body: rawBody,
+    })
     throw new OrdersTokenExchangeError(
       `Token exchange failed: ${detail}`,
       res.status,
@@ -209,25 +234,11 @@ export async function mcpCreateOrder(
   return json.data
 }
 
-export async function callOrdersApi<T>(
-  userMcpToken: string,
+async function sendOrdersApiRequest<T>(
   call: OrdersApiCall,
+  headers: Record<string, string>,
 ): Promise<T> {
-  const { accessToken } = await exchangeUserTokenForOrders(userMcpToken)
-  const keyPair = await getMcpDpopKeyPair()
   const url = `${APP_BASE_URL}${call.path}`
-  const dpop = await signDpopProof({
-    keyPair,
-    htm: call.method,
-    htu: url,
-    accessToken,
-  })
-
-  const headers: Record<string, string> = {
-    Authorization: `DPoP ${accessToken}`,
-    DPoP: dpop,
-    Accept: "application/json",
-  }
   let body: BodyInit | undefined
   if (call.body !== undefined) {
     headers["Content-Type"] = "application/json"
@@ -251,4 +262,52 @@ export async function callOrdersApi<T>(
     throw new Error(`Orders API call failed: ${detail}`)
   }
   return (await res.json()) as T
+}
+
+export async function callOrdersApi<T>(
+  userMcpToken: string,
+  call: OrdersApiCall,
+): Promise<T> {
+  const { accessToken } = await exchangeUserTokenForOrders(userMcpToken)
+  const keyPair = await getMcpDpopKeyPair()
+  const url = `${APP_BASE_URL}${call.path}`
+  const dpop = await signDpopProof({
+    keyPair,
+    htm: call.method,
+    htu: url,
+    accessToken,
+  })
+  return sendOrdersApiRequest<T>(call, {
+    Authorization: `DPoP ${accessToken}`,
+    DPoP: dpop,
+    Accept: "application/json",
+  })
+}
+
+// For tokens already scoped to ORDERS_AUDIENCE that were never DPoP-bound —
+// specifically a CIBA async-authorization token from
+// getAsyncAuthorizationCredentials(). No MCP→Orders exchange needed (this
+// isn't an MCP-audience token to begin with) and no DPoP proof (the CIBA flow
+// never presents one, so the token carries no cnf.jkt) — see the
+// optional-DPoP note in lib/api/auth-orders.ts.
+export async function callOrdersApiWithBearerToken<T>(
+  accessToken: string,
+  call: OrdersApiCall,
+): Promise<T> {
+  return sendOrdersApiRequest<T>(call, {
+    Authorization: `Bearer ${accessToken}`,
+    Accept: "application/json",
+  })
+}
+
+export async function createOrderWithBearerToken(
+  accessToken: string,
+  input: CreateOrderInput,
+): Promise<OrdersApiOrder> {
+  const json = await callOrdersApiWithBearerToken<{ data: OrdersApiOrder }>(accessToken, {
+    method: "POST",
+    path: "/api/orders",
+    body: input,
+  })
+  return json.data
 }

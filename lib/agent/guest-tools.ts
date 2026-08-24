@@ -1,8 +1,7 @@
 import { tool, type Tool } from "ai"
 import { z } from "zod"
 
-import { checkStock, lookupProductsForCart, queryProducts } from "@/lib/mcp/tools"
-import { createGuestOrder } from "@/lib/guest-orders"
+import { checkStock, queryProducts } from "@/lib/mcp/tools"
 
 // Guest-safe equivalents of the MCP query_products/check_stock tools. Guests
 // have no Auth0 session, so openMcpSession()/getMcpAccessToken() (which calls
@@ -64,73 +63,26 @@ export function createGuestProductTools(): Record<string, Tool> {
   }
 }
 
-const guestShippingAddressSchema = z.object({
-  first_name: z.string(),
-  last_name: z.string(),
-  address_line1: z.string(),
-  address_line2: z.string().optional(),
-  city: z.string(),
-  state: z.string(),
-  postal_code: z.string(),
-  country: z.string().optional(),
-})
-
-// Places an order for an unauthenticated shopper (Supabase-only, no Auth0
-// token). guestSessionId is threaded in from the guest_sid cookie read at the
-// top of the route handler — createGuestOrder reuses it instead of minting a
-// fresh one, so /api/auth/claim-guest-order can find this order later
-// regardless of whether it came from web checkout or the agent.
-export function createGuestOrderTool(guestSessionId: string): Tool {
-  return tool({
-    description:
-      "Place a new order for a guest shopper who is not signed in. Collect email, name, " +
-      "and shipping address conversationally before calling this.",
-    inputSchema: z.object({
-      email: z.string().email(),
-      items: z.array(
-        z.object({
-          product_id: z.string().describe("Product UUID"),
-          quantity: z.number().describe("Quantity to order"),
-          size: z.string().optional(),
-          color: z.string().optional(),
-        }),
-      ),
-      shipping_address: guestShippingAddressSchema,
-    }),
-    execute: async ({ email, items, shipping_address }) => {
-      const enrichedItems = await lookupProductsForCart(items)
-      const result = await createGuestOrder({
-        email,
-        items: enrichedItems,
-        shipping_address: { ...shipping_address, country: shipping_address.country ?? "GB" },
-        guestSessionId,
-      })
-      return {
-        success: true,
-        order_number: result.order_number,
-        total: result.total,
-        email,
-        message: `Order ${result.order_number} placed successfully.`,
-      }
-    },
-  })
-}
-
-// Pure pass-through signal — no backend call. Its only purpose is a
-// structured tool-output the frontend can key off to render
-// <GuestPasskeyPromotion>, mirroring how set_delivery_date /
-// schedule_delivery_reminder are separate single-purpose tool calls.
-export const offerAccountCreationTool: Tool = tool({
+// Pure pass-through signal — no backend call. Guests can browse and get
+// help via query_products/check_stock, but placing an order requires a real
+// Auth0 identity (matching every other order path — regular checkout, the
+// raw MCP server, the CIBA high-value flow all go through Auth0 and the
+// MCP↔Orders token-exchange model; guest orders with only a guest_sid
+// cookie were the one exception). This tool's only purpose is a structured
+// tool-output the frontend keys off to render <GuestLoginPrompt> — mirroring
+// how set_delivery_date/schedule_delivery_reminder are separate
+// single-purpose tool calls.
+export const startGuestLoginTool: Tool = tool({
   description:
-    "After a guest order is placed, offer the customer a way to save their details by " +
-    "creating an account with a passkey or a quick emailed code. Call this once, right " +
-    "after create_guest_order succeeds.",
+    "Call this when a guest shopper is ready to check out. Sign-in is required before any " +
+    "order can be placed — this surfaces the sign-in options (passkey, emailed code, or " +
+    "redirect to account sign-in). Pass along the email/name if already mentioned in " +
+    "conversation so the shopper doesn't have to repeat themselves.",
   inputSchema: z.object({
-    email: z.string().email(),
+    email: z.string().email().optional(),
     name: z.string().optional(),
-    order_number: z.string(),
   }),
-  execute: async ({ email, name, order_number }) => {
-    return { email, name, order_number }
+  execute: async ({ email, name }) => {
+    return { email, name }
   },
 })

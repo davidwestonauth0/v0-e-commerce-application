@@ -85,57 +85,15 @@ interface DpopHeader {
   jwk: JWK
 }
 
-export async function verifyOrdersAccess(request: Request): Promise<OrdersAccess> {
-  if (!ORDERS_AUDIENCE) {
-    throw new OrdersAuthError("Orders audience is not configured", "invalid_request")
-  }
-
-  const authHeader = request.headers.get("authorization") ?? ""
-  const match = authHeader.match(/^DPoP\s+(.+)$/i)
-  if (!match) {
-    const receivedScheme = authHeader.split(/\s+/)[0] || "(none)"
-    // Keep this string ASCII — it goes into the WWW-Authenticate header,
-    // which is encoded as ByteString and rejects characters > 0xFF.
-    const hint =
-      receivedScheme.toLowerCase() === "bearer"
-        ? "session has a Bearer token; sign out and sign back in after enabling DPoP"
-        : "missing DPoP-bound access token"
-    throw new OrdersAuthError(
-      `Authorization header must be 'DPoP <token>' (got: ${receivedScheme}; ${hint})`,
-    )
-  }
-  const accessToken = match[1].trim()
-
+// Verifies a DPoP proof against an access token already confirmed DPoP-bound
+// (cnf.jkt present). Split out of verifyOrdersAccess so it can be called only
+// for tokens that actually carry cnf — see the DPoP-optionality note there.
+async function verifyDpopProof(request: Request, accessToken: string, jkt: string): Promise<void> {
   const dpopHeader = request.headers.get("dpop")
   if (!dpopHeader) {
     throw new OrdersAuthError("Missing DPoP proof header")
   }
 
-  // 1. Verify the access token (signature, issuer, audience).
-  let accessPayload: JWTPayload
-  try {
-    const result = await jwtVerify(accessToken, JWKS, {
-      issuer: ISSUER,
-      audience: ORDERS_AUDIENCE,
-      algorithms: ["RS256"],
-    })
-    accessPayload = result.payload
-  } catch (err) {
-    throw new OrdersAuthError(
-      `Access token validation failed: ${err instanceof Error ? err.message : "unknown error"}`,
-    )
-  }
-
-  if (typeof accessPayload.sub !== "string") {
-    throw new OrdersAuthError("Access token missing sub claim")
-  }
-
-  const cnf = accessPayload.cnf as { jkt?: string } | undefined
-  if (!cnf?.jkt) {
-    throw new OrdersAuthError("Access token is not DPoP-bound (cnf.jkt missing)")
-  }
-
-  // 2. Parse and verify the DPoP proof.
   let proofHeader: DpopHeader
   try {
     proofHeader = decodeProtectedHeader(dpopHeader) as unknown as DpopHeader
@@ -167,7 +125,6 @@ export async function verifyOrdersAccess(request: Request): Promise<OrdersAccess
     )
   }
 
-  // 3. Validate proof claims.
   const htm = (proofPayload.htm as string | undefined)?.toUpperCase()
   if (htm !== request.method.toUpperCase()) {
     throw new OrdersAuthError("DPoP htm does not match request method")
@@ -193,10 +150,59 @@ export async function verifyOrdersAccess(request: Request): Promise<OrdersAccess
     throw new OrdersAuthError("DPoP ath does not match access token hash")
   }
 
-  // 4. Confirm proof JWK thumbprint matches the access token's cnf.jkt.
   const proofJkt = await calculateJwkThumbprint(proofHeader.jwk)
-  if (proofJkt !== cnf.jkt) {
+  if (proofJkt !== jkt) {
     throw new OrdersAuthError("DPoP key thumbprint does not match access token cnf.jkt")
+  }
+}
+
+export async function verifyOrdersAccess(request: Request): Promise<OrdersAccess> {
+  if (!ORDERS_AUDIENCE) {
+    throw new OrdersAuthError("Orders audience is not configured", "invalid_request")
+  }
+
+  const authHeader = request.headers.get("authorization") ?? ""
+  const match = authHeader.match(/^(DPoP|Bearer)\s+(.+)$/i)
+  if (!match) {
+    const receivedScheme = authHeader.split(/\s+/)[0] || "(none)"
+    throw new OrdersAuthError(
+      `Authorization header must be 'DPoP <token>' or 'Bearer <token>' (got: ${receivedScheme})`,
+    )
+  }
+  const accessToken = match[2].trim()
+
+  // Verify the access token (signature, issuer, audience) — same regardless
+  // of whether it turns out to be DPoP-bound.
+  let accessPayload: JWTPayload
+  try {
+    const result = await jwtVerify(accessToken, JWKS, {
+      issuer: ISSUER,
+      audience: ORDERS_AUDIENCE,
+      algorithms: ["RS256"],
+    })
+    accessPayload = result.payload
+  } catch (err) {
+    throw new OrdersAuthError(
+      `Access token validation failed: ${err instanceof Error ? err.message : "unknown error"}`,
+    )
+  }
+
+  if (typeof accessPayload.sub !== "string") {
+    throw new OrdersAuthError("Access token missing sub claim")
+  }
+
+  // DPoP binding is opt-in per RFC 9449 — whether it's required is a property
+  // of the token itself (cnf.jkt), not of which Authorization scheme the
+  // caller happened to send. Every token-minting path in this app requests a
+  // DPoP-bound token except the CIBA async-authorization flow (the SDK never
+  // presents a DPoP proof on its /oauth/token polling, so tokens it mints
+  // carry no cnf claim) — so in practice this only relaxes enforcement for
+  // CIBA-issued tokens. Tokens that *are* DPoP-bound still go through the
+  // full proof verification below, unconditionally — nothing about their
+  // security is weakened.
+  const cnf = accessPayload.cnf as { jkt?: string } | undefined
+  if (cnf?.jkt) {
+    await verifyDpopProof(request, accessToken, cnf.jkt)
   }
 
   const scope =

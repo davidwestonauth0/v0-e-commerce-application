@@ -1,0 +1,128 @@
+"use server"
+
+import { auth0, getUserWithClaims } from "@/lib/auth0"
+import { searchUsersByEmail, type ManagementUserSummary } from "@/lib/auth0-management"
+import {
+  userHasImpersonationRole,
+  requestSessionTransferToken,
+  setPendingRedemptionCookie,
+  ImpersonationError,
+} from "@/lib/admin/impersonation"
+
+export type SearchUsersResult =
+  | { ok: true; users: ManagementUserSummary[] }
+  | { ok: false; error: string }
+
+export type StartImpersonationResult =
+  | { ok: true; redirectUrl: string }
+  | { ok: false; error: string }
+
+async function requireImpersonationRole() {
+  const user = await getUserWithClaims()
+  const authorized = userHasImpersonationRole(user)
+  console.log("[impersonation/actions] requireImpersonationRole:", {
+    sub: user?.sub,
+    email: user?.email,
+    authorized,
+  })
+  if (!authorized) {
+    throw new Error("Not authorized")
+  }
+}
+
+export async function searchUsers(email: string): Promise<SearchUsersResult> {
+  console.log("[impersonation/actions] searchUsers called:", { email })
+  try {
+    await requireImpersonationRole()
+    const users = await searchUsersByEmail(email)
+    console.log("[impersonation/actions] searchUsers result:", {
+      email,
+      count: users.length,
+      userIds: users.map((u) => u.user_id),
+    })
+    return { ok: true, users }
+  } catch (err) {
+    console.error("[impersonation/actions] searchUsers failed:", {
+      email,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return { ok: false, error: err instanceof Error ? err.message : "Search failed" }
+  }
+}
+
+// Returns the redirect URL rather than calling redirect() itself — this hop
+// bounces through Auth0's own domain (logout, then the login/authorize
+// dance) and needs cookies to actually be set/cleared along the way, which
+// requires a real top-level browser navigation. redirect() from a Server
+// Action instead triggers a soft, fetch-based client-side transition for
+// same-origin-looking paths like /auth/logout, which can't carry that off —
+// confirmed via the network tab showing an _rsc-tagged fetch/redirect chain
+// that dead-ends in a CORS error hitting Auth0's /authorize directly. The
+// caller must do a hard navigation (window.location.assign) with this URL.
+export async function startImpersonation(
+  targetUserId: string,
+): Promise<StartImpersonationResult> {
+  console.log("[impersonation/actions] startImpersonation called:", { targetUserId })
+  try {
+    await requireImpersonationRole()
+  } catch (err) {
+    console.error("[impersonation/actions] startImpersonation: not authorized", {
+      targetUserId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return { ok: false, error: err instanceof Error ? err.message : "Not authorized" }
+  }
+
+  if (!auth0) {
+    console.error("[impersonation/actions] startImpersonation: Auth0 not configured")
+    return { ok: false, error: "Auth0 not configured" }
+  }
+  const session = await auth0.getSession()
+  const adminIdToken = session?.tokenSet?.idToken
+  console.log("[impersonation/actions] admin session:", {
+    adminSub: session?.user?.sub,
+    adminEmail: session?.user?.email,
+    hasIdToken: Boolean(adminIdToken),
+    idTokenPreview: adminIdToken ? `${adminIdToken.slice(0, 20)}...` : undefined,
+  })
+  if (!adminIdToken) {
+    console.error("[impersonation/actions] startImpersonation: no ID token on session")
+    return { ok: false, error: "No ID token on current session — sign out and back in." }
+  }
+
+  let redirectUrl: string
+  try {
+    const transferToken = await requestSessionTransferToken(targetUserId, adminIdToken)
+    await setPendingRedemptionCookie(transferToken, "/account")
+    const appBaseUrl = process.env.APP_BASE_URL || "http://localhost:3000"
+    const redeemUrl = `${appBaseUrl}/admin/impersonate/redeem`
+    // Session Delegation refuses to redeem a transfer token while the
+    // browser already holds an active session under the tenant domain —
+    // including the admin's own current session. Front-channel logout
+    // first, with returnTo pointing at this static generic redeem page (not
+    // the token-bearing /auth/login URL directly — Auth0's OIDC
+    // end_session_endpoint exact-matches post_logout_redirect_uri including
+    // the query string, so a per-request token there fails allowlist
+    // validation every time). The redeem page picks the token back up from
+    // a cookie and reinitiates login from there.
+    redirectUrl = `/auth/logout?returnTo=${encodeURIComponent(redeemUrl)}`
+    console.log("[impersonation/actions] startImpersonation succeeded:", {
+      targetUserId,
+      adminSub: session?.user?.sub,
+      redeemUrl,
+      redirectUrl,
+    })
+  } catch (err) {
+    console.error("[impersonation/actions] requestSessionTransferToken failed:", {
+      targetUserId,
+      adminSub: session?.user?.sub,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return {
+      ok: false,
+      error: err instanceof ImpersonationError ? err.message : "Impersonation failed",
+    }
+  }
+
+  return { ok: true, redirectUrl }
+}

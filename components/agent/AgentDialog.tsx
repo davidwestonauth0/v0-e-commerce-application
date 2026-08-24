@@ -20,16 +20,22 @@ export function AgentDialog({ isAuthenticated }: AgentDialogProps) {
   const [showBridgeFrame, setShowBridgeFrame] = useState(false)
   const bridgeAttemptedRef = useRef(false)
 
-  // The visible sign-in fallback (initiate_agent_login → mcp-bridge/start
-  // ?mode=redirect) is a full top-level navigation away and back, so the
-  // chat's in-memory transcript is gone either way by the time we land back
-  // here — reopening the dialog at least means the shopper doesn't have to
-  // click the launcher again themselves.
+  // Two distinct redirect-and-return flags land here:
+  // - agent_bridge: the mcp-bridge visible sign-in fallback
+  //   (initiate_agent_login → mcp-bridge/start?mode=redirect). Transcript is
+  //   gone — reopening the dialog just saves the shopper re-clicking the
+  //   launcher.
+  // - agent_login: a guest's sign-in redirect (passkey/OTP/plain Auth0
+  //   login — see GuestLoginPrompt.tsx). Unlike agent_bridge, AgentChat.tsx
+  //   restores the actual transcript from sessionStorage for this one
+  //   (lib/agent/chat-persistence.ts) — reopening the dialog here is what
+  //   lets the shopper actually see that restore + auto-continue happen.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
-    if (!params.has("agent_bridge")) return
+    if (!params.has("agent_bridge") && !params.has("agent_login")) return
     setOpen(true)
     params.delete("agent_bridge")
+    params.delete("agent_login")
     const query = params.toString()
     window.history.replaceState(null, "", window.location.pathname + (query ? `?${query}` : ""))
   }, [])

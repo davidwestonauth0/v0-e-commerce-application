@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { AddressAutocompleteInput } from "@/components/address-autocomplete-input"
 import type { CheckoutPrefill } from "@/lib/checkout/prefill"
 
 interface AddressFormProps {
@@ -55,10 +56,19 @@ export function AddressForm({ initial }: AddressFormProps) {
     <form onSubmit={handleSubmit} className="space-y-4 bg-card border border-border rounded-lg p-6">
       <Field>
         <FieldLabel>Address</FieldLabel>
-        <Input
+        <AddressAutocompleteInput
           required
           value={formData.address_line1}
-          onChange={(e) => handleChange("address_line1", e.target.value)}
+          onChange={(value) => handleChange("address_line1", value)}
+          onAddressSelect={(address) => {
+            setFormData((prev) => ({
+              ...prev,
+              address_line1: address.address_line1,
+              city: address.city || prev.city,
+              state: address.state || prev.state,
+              postal_code: address.postal_code || prev.postal_code,
+            }))
+          }}
           placeholder="Street address"
         />
       </Field>

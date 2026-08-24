@@ -1,5 +1,6 @@
 import "server-only"
 import { cookies } from "next/headers"
+import { decodeJwt } from "jose"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { tool, jsonSchema, type Tool } from "ai"
@@ -57,6 +58,27 @@ export class AgentBridgeRequiredError extends Error {
 // (AGENT_MCP_ACCESS_COOKIE, cookie maxAge matching its ~24h expires_in) —
 // once it expires, the cookie just disappears and AgentDialog's silent
 // hidden-iframe bridge (or the initiate_agent_login fallback) re-runs.
+// True when the bridge cookie is missing, or minted for a different user
+// than the one currently signed in. The cookie's lifetime is otherwise
+// decoupled from the shopper's actual session — nothing clears it on logout,
+// and a token that's still signature-valid and unexpired sails through the
+// MCP resource server's check (signature/audience/expiry only, no user
+// lookup) even after the account it points at is gone or has changed. That
+// staleness only surfaces later, when Auth0's OBO exchange to the Orders API
+// tries to resolve `sub` to a real user and fails ("The user is not found").
+// Checking this up front avoids handing out a token doomed to fail exchange.
+export function isAgentBridgeStale(
+  cookieValue: string | undefined,
+  currentUserSub: string,
+): boolean {
+  if (!cookieValue) return true
+  try {
+    return decodeJwt(cookieValue).sub !== currentUserSub
+  } catch {
+    return true
+  }
+}
+
 export async function getMcpAccessToken(): Promise<string> {
   const jar = await cookies()
   const accessToken = jar.get(AGENT_MCP_ACCESS_COOKIE)?.value

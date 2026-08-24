@@ -2,11 +2,17 @@
 
 import React, { useEffect, useRef, useState } from "react"
 import { useChat } from "@ai-sdk/react"
-import { DefaultChatTransport, getToolName } from "ai"
+import {
+  DefaultChatTransport,
+  getToolName,
+  lastAssistantMessageIsCompleteWithToolCalls,
+  type UIMessage,
+} from "ai"
 import { useInterruptions } from "@auth0/ai-vercel/react"
 import {
   TokenVaultInterrupt,
   AuthorizationPendingInterrupt,
+  AuthorizationPollingInterrupt,
   AccessDeniedInterrupt,
   AuthorizationRequestExpiredInterrupt,
 } from "@auth0/ai/interrupts"
@@ -27,12 +33,12 @@ import {
   Calendar as CalendarIcon,
   Mail,
   XCircle,
-  Clock,
   LogIn,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { TokenVaultConsent } from "@/components/auth0-ai/TokenVault"
-import { GuestPasskeyPromotion } from "@/components/checkout/guest-passkey-promotion"
+import { GuestLoginPrompt } from "./GuestLoginPrompt"
+import { consumePersistedAgentChat, persistAgentChatBeforeRedirect } from "@/lib/agent/chat-persistence"
 
 // AI SDK v5+ streams tool parts as `{ type: "tool-<name>", state, input, output }`
 // (or `{ type: "dynamic-tool", toolName, ... }` for dynamicTool()) — there's no
@@ -54,8 +60,7 @@ const TOOL_LABELS: Record<string, string> = {
   get_order_status: "Checking order",
   get_customer_orders: "Getting order history",
   schedule_delivery_reminder: "Scheduling reminder",
-  create_guest_order: "Placing order",
-  offer_account_creation: "Save your details",
+  start_guest_login: "Sign-in required",
   initiate_agent_login: "Sign-in required",
   set_delivery_date: "Setting delivery date",
 }
@@ -69,8 +74,7 @@ const TOOL_ICONS: Record<string, React.ReactNode> = {
   get_customer_orders: <Package className="h-3 w-3" />,
   schedule_delivery_reminder: <CalendarIcon className="h-3 w-3" />,
   set_delivery_date: <CalendarIcon className="h-3 w-3" />,
-  create_guest_order: <ShoppingCart className="h-3 w-3" />,
-  offer_account_creation: <Sparkles className="h-3 w-3" />,
+  start_guest_login: <LogIn className="h-3 w-3" />,
   initiate_agent_login: <LogIn className="h-3 w-3" />,
 }
 
@@ -84,7 +88,13 @@ function formatArgValue(v: unknown): string | null {
   return String(v).slice(0, 50)
 }
 
-function ToolCallDisplay({ part }: { part: ToolInvocationPart }) {
+function ToolCallDisplay({
+  part,
+  onBeforeRedirect,
+}: {
+  part: ToolInvocationPart
+  onBeforeRedirect: () => void
+}) {
   const { state, input: args, output } = part
   const toolName = getToolName(part as Parameters<typeof getToolName>[0])
   return (
@@ -112,7 +122,7 @@ function ToolCallDisplay({ part }: { part: ToolInvocationPart }) {
       ) : null}
       {state === "output-available" && output != null && (
         <div className="mt-2 text-sm">
-          <ToolOutputDisplay output={output} toolName={toolName} />
+          <ToolOutputDisplay output={output} toolName={toolName} onBeforeRedirect={onBeforeRedirect} />
         </div>
       )}
     </div>
@@ -122,9 +132,11 @@ function ToolCallDisplay({ part }: { part: ToolInvocationPart }) {
 function ToolOutputDisplay({
   output,
   toolName,
+  onBeforeRedirect,
 }: {
   output: unknown
   toolName: string
+  onBeforeRedirect: () => void
 }) {
   if (!output || typeof output !== "object") return null
   const data = output as Record<string, unknown>
@@ -195,24 +207,12 @@ function ToolOutputDisplay({
     )
   }
 
-  if (toolName === "create_guest_order" && data.order_number) {
+  if (toolName === "start_guest_login") {
     return (
-      <div className="p-3 bg-green-50 dark:bg-green-950/30 rounded border border-green-200 dark:border-green-900">
-        <div className="flex items-center gap-2 text-green-700 dark:text-green-400 font-medium">
-          <ShoppingCart className="h-4 w-4" />
-          Order {String(data.order_number)} placed!
-        </div>
-        <p className="text-sm mt-1">Total: £{String(data.total)}</p>
-      </div>
-    )
-  }
-
-  if (toolName === "offer_account_creation" && data.email && data.order_number) {
-    return (
-      <GuestPasskeyPromotion
-        email={String(data.email)}
+      <GuestLoginPrompt
+        email={data.email ? String(data.email) : undefined}
         name={data.name ? String(data.name) : undefined}
-        orderNumber={String(data.order_number)}
+        onBeforeRedirect={onBeforeRedirect}
       />
     )
   }
@@ -341,9 +341,31 @@ const SUGGESTED_QUERIES = [
 export function AgentChat() {
   const [input, setInput] = useState("")
   const bottomRef = useRef<HTMLDivElement>(null)
+
+  // Resuming after a guest sign-in redirect (lib/agent/chat-persistence.ts) —
+  // consumed once, on first render only; later re-renders find this already
+  // populated and skip straight past.
+  const resumeRef = useRef<{ id: string; messages: UIMessage[]; wasResumed: boolean } | null>(null)
+  if (resumeRef.current === null) {
+    const persisted = consumePersistedAgentChat()
+    resumeRef.current = persisted
+      ? { id: persisted.id, messages: persisted.messages, wasResumed: true }
+      : { id: crypto.randomUUID(), messages: [], wasResumed: false }
+  }
+  const hasSentResumeNudgeRef = useRef(false)
+
   const { messages, sendMessage, status, toolInterrupt } =
     useInterruptions((handler) =>
       useChat({
+        id: resumeRef.current!.id,
+        messages: resumeRef.current!.messages,
+        // Without this, addToolResult() (which is all toolInterrupt.resume()
+        // does — see @auth0/ai-vercel's useInterruptions) only updates local
+        // state; it never actually sends the follow-up request that would
+        // let resumeInterruptedTool (route.ts) poll again. That's what made
+        // CIBA resume "stick" at continueInterruption:true until an
+        // unrelated new message happened to be sent.
+        sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls,
         transport: new DefaultChatTransport({
           api: "/api/agent",
           // Lets the initiate_agent_login tool build a return_to that lands
@@ -362,6 +384,21 @@ export function AgentChat() {
       }),
     )
 
+  // Passed down to GuestLoginPrompt — called right before any of its three
+  // sign-in redirects navigate away, so the transcript survives the round trip.
+  const handleBeforeRedirect = () => {
+    persistAgentChatBeforeRedirect(resumeRef.current!.id, messages)
+  }
+
+  // After a guest sign-in redirect, the restored transcript above already
+  // has the full pending order context (items, address, etc.) — this just
+  // nudges the model to act on it now that the server sees a real session.
+  useEffect(() => {
+    if (!resumeRef.current?.wasResumed || hasSentResumeNudgeRef.current) return
+    hasSentResumeNudgeRef.current = true
+    sendMessage({ text: "I've signed in — please continue with my order." })
+  }, [sendMessage])
+
   const isLoading = status === "streaming" || status === "submitted"
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -376,40 +413,55 @@ export function AgentChat() {
   }, [messages, isLoading])
 
   const interruptIsTokenVault = toolInterrupt && TokenVaultInterrupt.isInterrupt(toolInterrupt)
-  const interruptIsCIBAPending = toolInterrupt && AuthorizationPendingInterrupt.isInterrupt(toolInterrupt)
+  // AuthorizationPendingInterrupt: normal "not approved yet" poll result.
+  // AuthorizationPollingInterrupt: Auth0's "slow_down" — we (or a manual
+  // retry) polled faster than request.interval allows. Both are just "keep
+  // waiting" states from the UI's point of view, and both expose
+  // nextRetryInterval() with the correct wait time for their case (the
+  // assigned interval for the former, max(retryAfter, interval) for the
+  // latter) — recompute the countdown from whichever one fires rather than
+  // treating slow_down as an error.
+  const interruptIsCIBAWaiting =
+    toolInterrupt &&
+    (AuthorizationPendingInterrupt.isInterrupt(toolInterrupt) ||
+      AuthorizationPollingInterrupt.isInterrupt(toolInterrupt))
   const interruptIsCIBADenied =
     toolInterrupt &&
     (AccessDeniedInterrupt.isInterrupt(toolInterrupt) ||
       AuthorizationRequestExpiredInterrupt.isInterrupt(toolInterrupt))
 
   // Auto-retry countdown for CIBA polling — the interrupt carries the real
-  // interval Auth0 assigned (request.interval, from the CIBA /bc-authorize
-  // response), so this reflects the actual next-poll timing rather than a
-  // guess. cibaResumedRef guards against firing resume() more than once for
-  // the same interrupt instance (e.g. React dev double-invoke).
+  // interval Auth0 assigned, so this reflects the actual next-poll timing
+  // rather than a guess. cibaResumedRef guards against firing resume() more
+  // than once for the same interrupt instance (e.g. React dev double-invoke).
   const [cibaSecondsLeft, setCibaSecondsLeft] = useState<number | null>(null)
   const cibaResumedRef = useRef(false)
 
   useEffect(() => {
-    if (!interruptIsCIBAPending || !toolInterrupt) {
+    if (!interruptIsCIBAWaiting || !toolInterrupt) {
       setCibaSecondsLeft(null)
       return
     }
     cibaResumedRef.current = false
-    const interval = Number((toolInterrupt as { request?: { interval?: number } }).request?.interval) || 5
+    const interval =
+      Number(
+        (
+          toolInterrupt as unknown as { nextRetryInterval?: () => number }
+        ).nextRetryInterval?.(),
+      ) || 5
     setCibaSecondsLeft(interval)
     const tick = setInterval(() => {
       setCibaSecondsLeft((prev) => (prev !== null && prev > 0 ? prev - 1 : 0))
     }, 1000)
     return () => clearInterval(tick)
-  }, [toolInterrupt, interruptIsCIBAPending])
+  }, [toolInterrupt, interruptIsCIBAWaiting])
 
   useEffect(() => {
-    if (cibaSecondsLeft === 0 && interruptIsCIBAPending && toolInterrupt && !cibaResumedRef.current) {
+    if (cibaSecondsLeft === 0 && interruptIsCIBAWaiting && toolInterrupt && !cibaResumedRef.current) {
       cibaResumedRef.current = true
       toolInterrupt.resume()
     }
-  }, [cibaSecondsLeft, interruptIsCIBAPending, toolInterrupt])
+  }, [cibaSecondsLeft, interruptIsCIBAWaiting, toolInterrupt])
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -471,7 +523,13 @@ export function AgentChat() {
                       )
                     }
                     if (isToolInvocationPart(part)) {
-                      return <ToolCallDisplay key={index} part={part} />
+                      return (
+                        <ToolCallDisplay
+                          key={index}
+                          part={part}
+                          onBeforeRedirect={handleBeforeRedirect}
+                        />
+                      )
                     }
                     return null
                   })}
@@ -497,7 +555,7 @@ export function AgentChat() {
               />
             )}
 
-            {interruptIsCIBAPending && (
+            {interruptIsCIBAWaiting && (
               <div className="flex gap-2 justify-start">
                 <div className="flex-shrink-0 w-7 h-7 rounded-full bg-accent/10 flex items-center justify-center mt-0.5">
                   <Bot className="h-3.5 w-3.5 text-accent" />
@@ -511,24 +569,17 @@ export function AgentChat() {
                     An approval email has been sent. This checks automatically — no need to do
                     anything once you&apos;ve approved it.
                   </p>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        cibaResumedRef.current = true
-                        toolInterrupt!.resume()
-                      }}
-                    >
-                      <Clock className="h-3.5 w-3.5 mr-1.5" />
-                      Check now
-                    </Button>
-                    {cibaSecondsLeft !== null && (
-                      <span className="text-xs text-muted-foreground">
-                        Checking again in {cibaSecondsLeft}s…
-                      </span>
-                    )}
-                  </div>
+                  {/* No manual "check now" — Auth0 rejects polling faster
+                      than the assigned interval (AuthorizationPollingInterrupt,
+                      "slow_down"), which the effects above already handle by
+                      extending the countdown to nextRetryInterval() rather
+                      than erroring. A manual button would just reintroduce
+                      the same race. */}
+                  {cibaSecondsLeft !== null && (
+                    <span className="text-xs text-muted-foreground">
+                      Checking again in {cibaSecondsLeft}s…
+                    </span>
+                  )}
                 </div>
               </div>
             )}

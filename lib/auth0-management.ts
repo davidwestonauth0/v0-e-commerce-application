@@ -130,3 +130,42 @@ export async function updateUserAddress(userId: string, address: AddressUpdate):
 export async function markEmailVerified(userId: string): Promise<void> {
   await patchUser(userId, { email_verified: true })
 }
+
+export interface ManagementUserSummary {
+  user_id: string
+  email: string
+  name?: string
+}
+
+// Used by the admin impersonation search page. Returns just enough to
+// confirm identity before an admin commits to impersonating someone — never
+// the full user record.
+export async function searchUsersByEmail(email: string): Promise<ManagementUserSummary[]> {
+  const token = await getManagementApiToken()
+  const domain = getCanonicalDomain()
+
+  const url = new URL(`https://${domain}/api/v2/users`)
+  url.searchParams.set("q", `email:"${email}"`)
+  url.searchParams.set("search_engine", "v3")
+  url.searchParams.set("fields", "user_id,email,name")
+  url.searchParams.set("include_fields", "true")
+
+  console.log("[auth0-management] searchUsersByEmail request:", { url: url.toString(), email })
+
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  const rawBody = await res.text()
+  console.log("[auth0-management] searchUsersByEmail response:", {
+    status: res.status,
+    body: rawBody,
+  })
+  if (!res.ok) {
+    const err = JSON.parse(rawBody || "{}") as { message?: string; error?: string }
+    throw new ManagementApiError(
+      err.message ?? err.error ?? `Failed to search users (${res.status})`,
+      res.status,
+    )
+  }
+  return JSON.parse(rawBody) as ManagementUserSummary[]
+}

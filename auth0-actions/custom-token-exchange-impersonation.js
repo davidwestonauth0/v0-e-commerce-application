@@ -43,13 +43,15 @@ const REQUIRED_ROLE_NAME = "support_agent"
 const SESSION_TRANSFER_AUDIENCE_SUFFIX = ":session_transfer"
 
 exports.onExecuteCustomTokenExchange = async (event, api) => {
-  // Full dump rather than a curated subset — this is exactly what caught the
-  // requested_token_type mix-up (it's null, not the audience). Includes full
-  // tokens and actor_token_user (PII) — support-tool-only surface, same
-  // logging convention as the rest of this app's OAuth debug output.
-  console.log("[impersonation-action] event.transaction:", event.transaction)
+  console.log("[impersonation-action] event.transaction:", {
+    subject_token_type: event.transaction.subject_token_type,
+    actor_token_type: event.transaction.actor_token_type,
+    requested_token_type: event.transaction.requested_token_type,
+    hasSubjectToken: Boolean(event.transaction.subject_token),
+    hasActorToken: Boolean(event.transaction.actor_token),
+  })
   console.log("[impersonation-action] event.resource_server:", event.resource_server)
-  console.log("[impersonation-action] event.client:", event.client)
+  console.log("[impersonation-action] event.client:", { client_id: event.client && event.client.client_id })
 
   // This Action is registered against one Token Exchange Profile, so in
   // practice it only ever sees our subject_token_type — this check is
@@ -76,7 +78,6 @@ exports.onExecuteCustomTokenExchange = async (event, api) => {
   } catch (err) {
     console.error("[impersonation-action] denying — invalid subject_token:", {
       error: err.message,
-      subject_token: event.transaction.subject_token,
     })
     api.access.rejectInvalidSubjectToken(`Invalid impersonation token: ${err.message}`)
     return

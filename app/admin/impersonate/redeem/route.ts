@@ -24,6 +24,6 @@ export async function GET(request: NextRequest) {
   }
 
   const loginUrl = buildSessionTransferLoginUrl(pending.transferToken, pending.returnTo)
-  console.log("[impersonation/redeem] redirecting to /auth/login:", { loginUrl })
+  console.log("[impersonation/redeem] redirecting to /auth/login:", { returnTo: pending.returnTo })
   return NextResponse.redirect(loginUrl)
 }

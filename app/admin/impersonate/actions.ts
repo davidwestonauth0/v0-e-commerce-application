@@ -83,7 +83,6 @@ export async function startImpersonation(
     adminSub: session?.user?.sub,
     adminEmail: session?.user?.email,
     hasIdToken: Boolean(adminIdToken),
-    idTokenPreview: adminIdToken ? `${adminIdToken.slice(0, 20)}...` : undefined,
   })
   if (!adminIdToken) {
     console.error("[impersonation/actions] startImpersonation: no ID token on session")

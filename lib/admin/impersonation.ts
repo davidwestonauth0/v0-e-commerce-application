@@ -56,11 +56,7 @@ async function mintTargetSubjectToken(targetUserId: string): Promise<string> {
     .setExpirationTime("60s")
     .setJti(jti)
     .sign(secret)
-  // Full token logged deliberately (60s expiry, HS256, support-tool-only
-  // surface) — same convention as the other OBO/CIBA debug logging in this
-  // app. Verify the Action's HS256 secret matches by decoding this at
-  // jwt.io if the exchange rejects it as an invalid subject_token.
-  console.log("[impersonation] minted subject_token:", { targetUserId, jti, token })
+  console.log("[impersonation] minted subject_token:", { targetUserId, jti, tokenLength: token.length })
   return token
 }
 
@@ -88,9 +84,9 @@ export async function requestSessionTransferToken(
     grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
     audience,
     subject_token_type: IMPERSONATION_SUBJECT_TOKEN_TYPE,
-    subject_token: subjectToken,
+    hasSubjectToken: Boolean(subjectToken),
     actor_token_type: "urn:ietf:params:oauth:token-type:id_token",
-    actor_token: adminIdToken,
+    hasActorToken: Boolean(adminIdToken),
     client_id: clientId,
     targetUserId,
   })
@@ -114,7 +110,7 @@ export async function requestSessionTransferToken(
   console.log("[impersonation] session-transfer exchange response:", {
     status: res.status,
     statusText: res.statusText,
-    body: rawBody,
+    bodyLength: rawBody.length,
   })
 
   if (!res.ok) {
@@ -131,12 +127,14 @@ export async function requestSessionTransferToken(
 
   const body = JSON.parse(rawBody) as { access_token?: string; issued_token_type?: string }
   if (!body.access_token) {
-    console.error("[impersonation] exchange succeeded but no access_token in response:", body)
+    console.error("[impersonation] exchange succeeded but no access_token in response:", {
+      keys: Object.keys(body),
+    })
     throw new ImpersonationError("No session transfer token returned")
   }
   console.log("[impersonation] session transfer token minted:", {
     issued_token_type: body.issued_token_type,
-    access_token: body.access_token,
+    tokenLength: body.access_token.length,
   })
   return body.access_token
 }
@@ -164,8 +162,7 @@ export function buildSessionTransferLoginUrl(
 
   console.log("[impersonation] built /auth/login redemption URL:", {
     returnTo,
-    sessionTransferToken,
-    url: url.toString(),
+    hasSessionTransferToken: Boolean(sessionTransferToken),
   })
 
   return url.toString()
@@ -205,7 +202,10 @@ export async function consumePendingRedemptionCookie(): Promise<
   try {
     const parsed = JSON.parse(raw) as { transferToken?: string; returnTo?: string }
     if (!parsed.transferToken || !parsed.returnTo) {
-      console.error("[impersonation] pending-redemption cookie malformed:", parsed)
+      console.error("[impersonation] pending-redemption cookie malformed:", {
+        hasTransferToken: Boolean(parsed.transferToken),
+        hasReturnTo: Boolean(parsed.returnTo),
+      })
       return null
     }
     return { transferToken: parsed.transferToken, returnTo: parsed.returnTo }

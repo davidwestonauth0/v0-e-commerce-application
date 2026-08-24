@@ -97,9 +97,9 @@ export async function GET(request: NextRequest) {
     scope?: string
     token_type?: string
   }
-  // Full response shape (tokens truncated) — the fields that determine
-  // whether a refresh_token was issued at all: granted `scope` (must include
-  // offline_access), `token_type`, and whether refresh_token is present.
+  // The fields that determine whether a refresh_token was issued at all:
+  // granted `scope` (must include offline_access), `token_type`, and
+  // whether refresh_token is present — no token values themselves.
   console.log("[agent/mcp-bridge/callback] code exchange response:", {
     status: tokenRes.status,
     token_type: body.token_type,
@@ -107,12 +107,12 @@ export async function GET(request: NextRequest) {
     expires_in: body.expires_in,
     has_access_token: Boolean(body.access_token),
     has_refresh_token: Boolean(body.refresh_token),
-    access_token_preview: body.access_token
-      ? `${body.access_token.slice(0, 12)}...`
-      : undefined,
   })
   if (!body.access_token) {
-    console.error("[agent/mcp-bridge/callback] token response had no access_token:", body)
+    console.error("[agent/mcp-bridge/callback] token response had no access_token:", {
+      status: tokenRes.status,
+      keys: Object.keys(body),
+    })
     return clearStateCookie(failureResponse(isSilent, returnTo, request.nextUrl.origin))
   }
   logAgentClaims("hop 1 mint — mcp-bridge/callback (Maison Agent)", body.access_token)

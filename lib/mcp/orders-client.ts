@@ -88,8 +88,6 @@ async function exchangeUserTokenForOrders(userMcpToken: string): Promise<Exchang
     client_secret: clientSecret,
   })
 
-  // Full request debug (everything except client_secret) — to confirm
-  // exactly which client, grant, and token shape is being sent to /oauth/token.
   console.log("[orders-client] OBO exchange request:", {
     url: tokenUrl,
     grant_type: params.get("grant_type"),
@@ -98,7 +96,7 @@ async function exchangeUserTokenForOrders(userMcpToken: string): Promise<Exchang
     audience: params.get("audience"),
     scope: params.get("scope"),
     client_id: clientId,
-    subject_token: userMcpToken,
+    hasSubjectToken: Boolean(userMcpToken),
   })
 
   const res = await fetch(tokenUrl, {

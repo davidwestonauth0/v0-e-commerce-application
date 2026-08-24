@@ -49,7 +49,7 @@ export async function startOtpChallenge(options: { email: string }): Promise<{ a
   })
 
   const responseText = await res.text()
-  console.log("[otp/challenge] response:", res.status, responseText)
+  console.log("[otp/challenge] response status:", res.status)
 
   const parsed: Record<string, unknown> = (() => {
     try {

@@ -67,6 +67,7 @@ async function mintTargetSubjectToken(targetUserId: string): Promise<string> {
 export async function requestSessionTransferToken(
   targetUserId: string,
   adminIdToken: string,
+  adminClientIp: string | null,
 ): Promise<string> {
   const domain = getDomain()
   const subjectToken = await mintTargetSubjectToken(targetUserId)
@@ -89,11 +90,23 @@ export async function requestSessionTransferToken(
     hasActorToken: Boolean(adminIdToken),
     client_id: clientId,
     targetUserId,
+    adminClientIp,
   })
 
   const res = await fetch(tokenUrl, {
     method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      // Session Transfer Tokens are IP-bound to whoever calls this endpoint
+      // (device binding). Since this call is server-to-server (this app's
+      // backend, not the admin's browser), it'd otherwise bind the token to
+      // our server's outbound IP — which never matches the admin's browser
+      // IP that later redeems it via /authorize, failing with "device
+      // binding validation failed due to IP/ASN mismatch" the moment this
+      // runs anywhere other than localhost (where both hops happen to share
+      // one IP). Forwarding the real IP here is Auth0's documented fix.
+      ...(adminClientIp ? { "auth0-forwarded-for": adminClientIp } : {}),
+    },
     body: new URLSearchParams({
       grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
       audience,

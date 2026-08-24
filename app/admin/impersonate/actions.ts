@@ -1,5 +1,6 @@
 "use server"
 
+import { headers } from "next/headers"
 import { auth0, getUserWithClaims } from "@/lib/auth0"
 import { searchUsersByEmail, type ManagementUserSummary } from "@/lib/auth0-management"
 import {
@@ -16,6 +17,13 @@ export type SearchUsersResult =
 export type StartImpersonationResult =
   | { ok: true; redirectUrl: string }
   | { ok: false; error: string }
+
+// Vercel (and most reverse proxies) put the original client IP first in
+// x-forwarded-for, followed by any intermediate proxy hops.
+async function getAdminClientIp(): Promise<string | null> {
+  const forwardedFor = (await headers()).get("x-forwarded-for")
+  return forwardedFor?.split(",")[0]?.trim() || null
+}
 
 async function requireImpersonationRole() {
   const user = await getUserWithClaims()
@@ -89,9 +97,12 @@ export async function startImpersonation(
     return { ok: false, error: "No ID token on current session — sign out and back in." }
   }
 
+  const adminClientIp = await getAdminClientIp()
+  console.log("[impersonation/actions] admin client IP:", { adminClientIp })
+
   let redirectUrl: string
   try {
-    const transferToken = await requestSessionTransferToken(targetUserId, adminIdToken)
+    const transferToken = await requestSessionTransferToken(targetUserId, adminIdToken, adminClientIp)
     await setPendingRedemptionCookie(transferToken, "/account")
     const appBaseUrl = process.env.APP_BASE_URL || "http://localhost:3000"
     const redeemUrl = `${appBaseUrl}/admin/impersonate/redeem`

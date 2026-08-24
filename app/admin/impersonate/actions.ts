@@ -18,11 +18,24 @@ export type StartImpersonationResult =
   | { ok: true; redirectUrl: string }
   | { ok: false; error: string }
 
-// Vercel (and most reverse proxies) put the original client IP first in
-// x-forwarded-for, followed by any intermediate proxy hops.
+// Vercel sets x-forwarded-for to the single real client IP directly (no
+// hop-list) — but only as long as nothing sits in front of Vercel; if
+// another proxy/CDN is in the path it can overwrite x-forwarded-for, in
+// which case x-vercel-forwarded-for (Vercel's own, not overwritable by an
+// upstream proxy) is authoritative. x-real-ip is Vercel's third alias for
+// the same value. Logging all three so a live Vercel deployment's actual
+// header set is visible if this still doesn't resolve the right IP.
 async function getAdminClientIp(): Promise<string | null> {
-  const forwardedFor = (await headers()).get("x-forwarded-for")
-  return forwardedFor?.split(",")[0]?.trim() || null
+  const h = await headers()
+  const candidates = {
+    "x-vercel-forwarded-for": h.get("x-vercel-forwarded-for"),
+    "x-forwarded-for": h.get("x-forwarded-for"),
+    "x-real-ip": h.get("x-real-ip"),
+  }
+  console.log("[impersonation/actions] client IP candidates:", candidates)
+  const raw =
+    candidates["x-vercel-forwarded-for"] ?? candidates["x-forwarded-for"] ?? candidates["x-real-ip"]
+  return raw?.split(",")[0]?.trim() || null
 }
 
 async function requireImpersonationRole() {

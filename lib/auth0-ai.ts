@@ -4,7 +4,7 @@ import type { AuthorizationDetails } from "@auth0/ai"
 import { AccessDeniedInterrupt, AsyncAuthorizationInterrupt } from "@auth0/ai/interrupts"
 import { getAgentRequestContext } from "@/lib/agent/request-context"
 
-import { auth0, ORDERS_AUDIENCE } from "@/lib/auth0"
+import { auth0, getDomain, ORDERS_AUDIENCE } from "@/lib/auth0"
 import { AccessTokenForConnectionError } from "@auth0/nextjs-auth0/errors"
 import type { TokenResponse } from "@auth0/ai"
 
@@ -47,6 +47,28 @@ async function getGoogleConnectionToken(): Promise<TokenResponse | undefined> {
 
 const auth0AI = new Auth0AI()
 
+// CIBA (createOrderHighValueAuthorizer, below) is authorized separately, as
+// "Maison Agent" rather than the shopper's own "Maison" web client — see the
+// comment above createOrderHighValueAuthorizer for why that distinction
+// matters. Calendar/Token Vault linking below keeps using the shopper's own
+// client (auth0AI's implicit AUTH0_CLIENT_ID default), matching
+// getGoogleConnectionToken's use of the shopper's own `auth0` session client.
+function getAgentClientCredentials(): { clientId: string; clientSecret: string } {
+  const clientId = process.env.AUTH0_AGENT_CLIENT_ID ?? ""
+  const clientSecret = process.env.AUTH0_AGENT_CLIENT_SECRET ?? ""
+  if (!clientId || !clientSecret) {
+    throw new Error(
+      "AUTH0_AGENT_CLIENT_ID and AUTH0_AGENT_CLIENT_SECRET must be set — CIBA purchase " +
+        "approval authorizes as \"Maison Agent\", not the shopper's own web client.",
+    )
+  }
+  return { clientId, clientSecret }
+}
+
+const agentAuth0AI = new Auth0AI({
+  auth0: { domain: getDomain(), ...getAgentClientCredentials() },
+})
+
 export const withCalendar = auth0AI.withTokenVault({
   connection: "google-oauth2",
   // offline_access is an OIDC/Auth0 scope, not a real Google one — Connected
@@ -80,8 +102,8 @@ export const getGoogleAccessToken = async () => getAccessTokenFromTokenVault()
  * factory function called fresh on every request (createPurchaseApprovalWrapper(userSub)),
  * which was the actual cause of every CIBA poll minting a brand new request
  * (and a brand new approval email) instead of checking the one already in
- * flight. `auth0AI.withAsyncAuthorization()` constructs a fresh
- * AsyncAuthorizer — and therefore a fresh AuthenticationClient — on every
+ * flight. `withAsyncAuthorization()` constructs a fresh AsyncAuthorizer — and
+ * therefore a fresh AuthenticationClient — on every
  * call, and @auth0/ai's AsyncAuthorizerBase.getInstanceID() derives the
  * pending-request lookup key from `stableHash({ auth0: this.auth0, ... })`.
  * stable-hash's own algorithm (node_modules/stable-hash/dist/index.js) only
@@ -104,7 +126,7 @@ interface PurchaseToolInput {
   shipping_address?: { first_name?: string; last_name?: string }
 }
 
-export const createOrderHighValueAuthorizer = auth0AI.withAsyncAuthorization({
+export const createOrderHighValueAuthorizer = agentAuth0AI.withAsyncAuthorization({
     userID: () => {
       const userSub = getAgentRequestContext()?.userSub
       if (!userSub) {

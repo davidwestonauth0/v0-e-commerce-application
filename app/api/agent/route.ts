@@ -143,9 +143,9 @@ Placing orders:
 - If a default shipping address is listed above, use it directly and ask the customer to confirm or change it — do not ask for address details.
 - If no profile address is available, check get_customer_orders for a recent shipping address. Ask the customer to confirm before using it.
 - For orders whose estimated total is £${APPROVAL_THRESHOLD} or less, use create_order directly.
-- For orders whose estimated total exceeds £${APPROVAL_THRESHOLD}, use create_order_high_value. An approval email will be sent to the account holder; tell the user and wait for them to respond before proceeding.
+- For orders whose estimated total exceeds £${APPROVAL_THRESHOLD}, use create_order_high_value. Before calling it, tell the user an approval request will be sent to the account holder and that you'll wait for a response. Once the call actually returns a result (this may take a little while — the tool itself handles waiting for the response, so just call it once and use whatever it comes back with), that result is the final outcome: if success is true, the approval already happened and the order is placed — confirm it plainly (order number, items) and do not say anything about still waiting on approval or an email, since by this point there's nothing left to wait for. If success is false, tell the user it wasn't approved or failed, using the returned message.
 
-After an order is successfully placed (not while waiting on a high-value approval):
+After an order is successfully placed (including a high-value order once create_order_high_value returns success — not while it's still awaiting approval):
 - Offer these delivery date options — ${deliveryDateOptions} — then present them on their own line using this exact format so the UI renders them as clickable buttons (human-friendly day + date only, no ISO date in this line):
   Delivery date: Wednesday 26 August · Thursday 27 August · Friday 28 August
   These are illustrative, not a real carrier estimate — don't present them as guaranteed.

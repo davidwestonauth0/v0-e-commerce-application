@@ -434,6 +434,19 @@ export function AgentChat() {
   // interval Auth0 assigned, so this reflects the actual next-poll timing
   // rather than a guess. cibaResumedRef guards against firing resume() more
   // than once for the same interrupt instance (e.g. React dev double-invoke).
+  //
+  // nextRetryInterval() only exists on the SDK's interrupt CLASSES — the
+  // instance never reaches the client as one. Auth0Interrupt.toJSON() (used
+  // to serialize it into the SSE error message) spreads only own data
+  // properties, and useInterruptions() on the client rebuilds toolInterrupt
+  // as a plain `{...parsedError, resume}` object with no prototype chain.
+  // Calling toolInterrupt.nextRetryInterval?.() therefore always returns
+  // undefined, silently falling back to a hardcoded 5s on every single
+  // poll — which is what was driving Auth0's CIBA server to escalate
+  // retryAfter into the thousands of seconds as a slow_down penalty. The
+  // same data is still there as plain fields (matches the SDK's own
+  // AuthorizationPollingInterrupt.nextRetryInterval() logic: retryAfter,
+  // falling back to request.interval), so read those directly instead.
   const [cibaSecondsLeft, setCibaSecondsLeft] = useState<number | null>(null)
   const cibaResumedRef = useRef(false)
 
@@ -443,12 +456,11 @@ export function AgentChat() {
       return
     }
     cibaResumedRef.current = false
-    const interval =
-      Number(
-        (
-          toolInterrupt as unknown as { nextRetryInterval?: () => number }
-        ).nextRetryInterval?.(),
-      ) || 5
+    const cibaInterrupt = toolInterrupt as unknown as {
+      retryAfter?: number
+      request?: { interval?: number }
+    }
+    const interval = Number(cibaInterrupt.retryAfter) || Number(cibaInterrupt.request?.interval) || 5
     setCibaSecondsLeft(interval)
     const tick = setInterval(() => {
       setCibaSecondsLeft((prev) => (prev !== null && prev > 0 ? prev - 1 : 0))

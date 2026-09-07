@@ -108,6 +108,7 @@ async function getMyAccountToken(scope: string = AUTH_METHODS_SCOPES): Promise<s
     return result.token
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error"
+    console.error("[my-account] getMyAccountToken failed", { scope, message })
     throw new MyAccountApiError(
       `Could not obtain My Account API token (${message}). Check that the My Account API is activated and Multi-Resource Refresh Tokens are configured for this application.`
     )
@@ -264,6 +265,13 @@ export async function enrollAuthenticationMethod(
   })
   if (!res.ok) {
     const body = await readErrorBody(res)
+    console.error("[my-account] enrollAuthenticationMethod failed", {
+      type: input.type,
+      status: res.status,
+      statusText: res.statusText,
+      errorBody: body,
+      validationErrors: JSON.stringify((body as Record<string, unknown>).validation_errors ?? null),
+    })
     throw new MyAccountApiError(
       `Failed to enroll authentication method: ${body.detail || res.statusText}`,
       res.status,
@@ -310,6 +318,12 @@ export async function completePasskeyEnrollment(options: {
   })
   if (!res.ok) {
     const body = await readErrorBody(res)
+    console.error("[my-account] completePasskeyEnrollment failed", {
+      status: res.status,
+      statusText: res.statusText,
+      errorBody: body,
+      validationErrors: JSON.stringify((body as Record<string, unknown>).validation_errors ?? null),
+    })
     throw new MyAccountApiError(
       `Failed to complete passkey enrollment: ${body.detail ?? res.statusText}`,
       res.status,

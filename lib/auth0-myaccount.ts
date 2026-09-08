@@ -329,7 +329,19 @@ export async function completePasskeyEnrollment(options: {
       res.status,
     )
   }
-  return (await res.json()) as EnrollResponse
+  const data = (await res.json()) as EnrollResponse
+  // Auth0 sometimes answers 200 but with a *new* auth_session +
+  // authn_params_public_key instead of a created method — i.e. it silently
+  // restarted enrollment rather than completing it, usually because
+  // authn_response didn't match what it expected. That's not an HTTP error,
+  // so the !res.ok branch above never sees it — log it here instead.
+  if (data.authn_params_public_key) {
+    console.error("[my-account] completePasskeyEnrollment: Auth0 returned 200 but started a new enrollment instead of completing", {
+      responseKeys: Object.keys(data),
+      newAuthSession: data.auth_session,
+    })
+  }
+  return data
 }
 
 export async function verifyAuthenticationMethod(

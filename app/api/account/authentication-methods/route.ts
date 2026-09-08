@@ -4,12 +4,11 @@ import {
   listAuthenticationMethods,
   deleteAuthenticationMethod,
   enrollAuthenticationMethod,
-  completePasskeyEnrollment,
   MyAccountApiError,
   type EnrollmentType,
 } from "@/lib/auth0-myaccount"
 
-const ALLOWED_TYPES: EnrollmentType[] = ["totp", "passkey", "phone", "password"]
+const ALLOWED_TYPES: EnrollmentType[] = ["totp", "passkey", "phone", "password", "push-notification"]
 
 async function requireSession() {
   if (!auth0) {
@@ -43,8 +42,6 @@ export async function POST(request: NextRequest) {
   let body: {
     type?: string
     name?: string
-    authn_response?: unknown
-    auth_session?: string
     phone_number?: string
     preferred_authentication_method?: string
   }
@@ -52,26 +49,6 @@ export async function POST(request: NextRequest) {
     body = (await request.json()) as typeof body
   } catch {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 })
-  }
-
-  // Passkey completion: authn_response present means the browser finished the
-  // WebAuthn ceremony — POST the credential back to Auth0's same endpoint with
-  // auth_session so it creates the method atomically.
-  if (body.authn_response !== undefined) {
-    if (!body.auth_session) {
-      return NextResponse.json({ error: "auth_session is required" }, { status: 400 })
-    }
-    try {
-      const data = await completePasskeyEnrollment({
-        authSession: body.auth_session,
-        authnResponse: body.authn_response,
-      })
-      return NextResponse.json({ data })
-    } catch (err) {
-      const status = err instanceof MyAccountApiError && err.status ? err.status : 500
-      const message = err instanceof Error ? err.message : "Unknown error"
-      return NextResponse.json({ error: message }, { status })
-    }
   }
 
   const type = body.type as EnrollmentType | undefined

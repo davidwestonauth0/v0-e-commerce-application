@@ -1,0 +1,173 @@
+"use client"
+
+import { useEffect, useRef, useState } from "react"
+import { useRouter } from "next/navigation"
+import { QRCodeSVG } from "qrcode.react"
+import { Bell } from "lucide-react"
+import { toast } from "sonner"
+import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog"
+
+interface EnrollResponse {
+  id: string
+  type: string
+  barcode_uri?: string
+  manual_input_code?: string
+  auth_session?: string
+}
+
+// Push enrollment's /verify only accepts auth_session — no otp_code, unlike
+// TOTP/phone — because confirmation depends on the user approving the push
+// on their device (Auth0 Guardian) rather than typing anything back here.
+// Auth0 doesn't document a distinct "still pending" error for this endpoint,
+// so every failed poll is treated as "not approved yet" until POLL_TIMEOUT_MS
+// elapses, at which point the last error is surfaced for real.
+const POLL_INTERVAL_MS = 3000
+const POLL_TIMEOUT_MS = 2 * 60 * 1000
+
+export function PushEnrollmentDialog() {
+  const router = useRouter()
+  const [open, setOpen] = useState(false)
+  const [enrollment, setEnrollment] = useState<EnrollResponse | null>(null)
+  const [isStarting, setIsStarting] = useState(false)
+  const [isPolling, setIsPolling] = useState(false)
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const cancelledRef = useRef(false)
+
+  function stopPolling() {
+    cancelledRef.current = true
+    if (pollTimerRef.current) clearTimeout(pollTimerRef.current)
+    pollTimerRef.current = null
+  }
+
+  function reset() {
+    stopPolling()
+    setEnrollment(null)
+    setIsStarting(false)
+    setIsPolling(false)
+  }
+
+  function handleOpenChange(next: boolean) {
+    setOpen(next)
+    if (!next) reset()
+  }
+
+  async function pollOnce(id: string, authSession: string, deadline: number): Promise<void> {
+    if (cancelledRef.current) return
+    try {
+      const res = await fetch(
+        `/api/account/authentication-methods/${encodeURIComponent(id)}/verify`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ auth_session: authSession }),
+        },
+      )
+      if (res.ok || res.status === 204) {
+        if (cancelledRef.current) return
+        setIsPolling(false)
+        toast.success("Push notifications enabled")
+        setOpen(false)
+        reset()
+        router.refresh()
+        return
+      }
+      const body = await res.json().catch(() => ({}))
+      console.log("[push] verify not yet confirmed:", body)
+    } catch (err) {
+      console.log("[push] verify poll error:", err)
+    }
+    if (cancelledRef.current) return
+    if (Date.now() >= deadline) {
+      setIsPolling(false)
+      toast.error("Approval not received in time — open Auth0 Guardian and try again")
+      return
+    }
+    pollTimerRef.current = setTimeout(() => pollOnce(id, authSession, deadline), POLL_INTERVAL_MS)
+  }
+
+  async function start() {
+    setIsStarting(true)
+    try {
+      const res = await fetch("/api/account/authentication-methods", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "push-notification" }),
+      })
+      const body = await res.json()
+      if (!res.ok) {
+        throw new Error(body.error || `Enrollment failed (${res.status})`)
+      }
+      const data = body.data as EnrollResponse
+      if (!data.id || !data.auth_session) {
+        throw new Error("Push enrollment failed: missing id or auth_session in start response")
+      }
+      setEnrollment(data)
+      cancelledRef.current = false
+      setIsPolling(true)
+      pollOnce(data.id, data.auth_session, Date.now() + POLL_TIMEOUT_MS)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not start enrollment")
+    } finally {
+      setIsStarting(false)
+    }
+  }
+
+  useEffect(() => stopPolling, [])
+
+  return (
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogTrigger asChild>
+        <Button variant="outline" size="sm" onClick={() => start()}>
+          <Bell className="h-4 w-4 mr-2" />
+          Add push notifications
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Add push notifications</DialogTitle>
+          <DialogDescription>
+            Scan the QR code with the Auth0 Guardian app, then approve the
+            request it sends you.
+          </DialogDescription>
+        </DialogHeader>
+
+        {isStarting || !enrollment ? (
+          <div className="flex items-center justify-center py-12">
+            <Spinner className="h-6 w-6" />
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {enrollment.barcode_uri && (
+              <div className="flex justify-center bg-white p-4 rounded-lg border">
+                <QRCodeSVG value={enrollment.barcode_uri} size={192} />
+              </div>
+            )}
+            {isPolling && (
+              <div className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
+                <Spinner className="h-4 w-4" />
+                Waiting for approval…
+              </div>
+            )}
+          </div>
+        )}
+
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button variant="ghost">Cancel</Button>
+          </DialogClose>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}

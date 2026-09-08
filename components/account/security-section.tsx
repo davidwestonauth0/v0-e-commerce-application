@@ -22,6 +22,7 @@ import { TotpEnrollmentDialog } from "@/components/account/totp-enrollment-dialo
 import { PasskeyEnrollmentButton } from "@/components/account/passkey-enrollment-button"
 import { PhoneEnrollmentDialog } from "@/components/account/phone-enrollment-dialog"
 import { PasswordChangeDialog } from "@/components/account/password-change-dialog"
+import { PushEnrollmentDialog } from "@/components/account/push-enrollment-dialog"
 
 interface SecuritySectionProps {
   methods: AuthenticationMethod[]
@@ -33,6 +34,7 @@ const TYPE_LABELS: Record<string, string> = {
   phone: "Phone (SMS)",
   email: "Email",
   push: "Push notification",
+  "push-notification": "Push notification",
   webauthn_roaming: "Security key",
   webauthn_platform: "Passkey",
   passkey: "Passkey",
@@ -86,6 +88,7 @@ export function SecuritySection({ methods, error }: SecuritySectionProps) {
             <PasskeyEnrollmentButton />
             <TotpEnrollmentDialog />
             <PhoneEnrollmentDialog />
+            <PushEnrollmentDialog />
           </div>
         )}
       </div>

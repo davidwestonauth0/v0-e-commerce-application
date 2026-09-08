@@ -55,44 +55,26 @@ export function PasskeyEnrollmentButton() {
       }
 
       // Auth0 passkey enrollment is two-phase:
-      //   Start  → POST /authentication-methods with {type:"passkey"}
-      //          ← {auth_session, authn_params_public_key}  (no id yet)
-      //   Complete → POST /authentication-methods with {authn_response, auth_session}
-      //           ← {id, type, ...}  (method created)
-      // TOTP uses the id-based /[id]/verify path instead.
-      if (!enrollment.auth_session) {
-        throw new Error("Passkey enrollment failed: no auth_session in start response")
+      //   Start    → POST /authentication-methods {type:"passkey"}
+      //            ← {auth_session, authn_params_public_key} (id only via Location header)
+      //   Complete → POST /authentication-methods/{id}/verify {auth_session, authn_response}
+      // Same /{id}/verify endpoint TOTP and phone use — id is required; Auth0
+      // has no other way to complete a passkey (re-POSTing to the base
+      // endpoint just starts a new enrollment attempt instead).
+      if (!enrollment.auth_session || !enrollment.id) {
+        throw new Error("Passkey enrollment failed: missing id or auth_session in start response")
       }
-      const verifyRes = enrollment.id
-        ? await fetch(
-            `/api/account/authentication-methods/${encodeURIComponent(enrollment.id)}/verify`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                authn_response: credential,
-                auth_session: enrollment.auth_session,
-              }),
-            },
-          )
-        : await fetch("/api/account/authentication-methods", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              authn_response: credential,
-              auth_session: enrollment.auth_session,
-            }),
-          })
-
-      // If Auth0 returns authn_params_public_key it silently started a NEW
-      // enrollment instead of completing — the authn_response format was wrong.
-      if (verifyRes.ok) {
-        const completionBody = await verifyRes.json().catch(() => ({}))
-        if (completionBody?.data?.authn_params_public_key) {
-          console.error("[passkey] Auth0 started a new enrollment instead of completing:", completionBody)
-          throw new Error("Passkey completion rejected by Auth0 — check server logs")
-        }
-      }
+      const verifyRes = await fetch(
+        `/api/account/authentication-methods/${encodeURIComponent(enrollment.id)}/verify`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            authn_response: credential,
+            auth_session: enrollment.auth_session,
+          }),
+        },
+      )
 
       console.log("[passkey] completion response status:", verifyRes.status)
       if (!verifyRes.ok && verifyRes.status !== 204) {

@@ -232,7 +232,7 @@ export async function deleteAuthenticationMethod(id: string): Promise<void> {
   }
 }
 
-export type EnrollmentType = "totp" | "passkey" | "phone" | "password"
+export type EnrollmentType = "totp" | "passkey" | "phone" | "password" | "push-notification"
 
 // Password-specific policy Auth0 returns from the start call — the actual
 // new_password (verify step) must satisfy this before Auth0 will confirm it.
@@ -266,6 +266,10 @@ export type VerifyBody =
   | { auth_session?: string; otp_code: string }
   | { auth_session?: string; authn_response: unknown }
   | { auth_session?: string; new_password: string }
+  // Push notification has no otp_code/new_password/authn_response — just
+  // auth_session. Confirmation only succeeds once the user has approved the
+  // push on their device (Auth0 Guardian), so callers poll this.
+  | { auth_session: string }
 
 export async function enrollAuthenticationMethod(
   input: {
@@ -304,71 +308,30 @@ export async function enrollAuthenticationMethod(
   }
   const data = (await res.json()) as EnrollResponse
   console.log("[my-account] enrollAuthenticationMethod response keys:", Object.keys(data))
-  return data
-}
-
-// Strip only the non-standard @simplewebauthn fields from the response sub-object.
-// publicKey, publicKeyAlgorithm, authenticatorData are added by @simplewebauthn
-// client-side for convenience but are not part of the standard
-// AuthenticatorAttestationResponseJSON spec. Keep everything else.
-function normalizeWebAuthnResponse(raw: unknown): unknown {
-  if (!raw || typeof raw !== "object") return raw
-  const cred = raw as Record<string, unknown>
-  const resp = cred.response as Record<string, unknown> | undefined
-  if (!resp || typeof resp !== "object") return raw
-
-  // Rebuild response keeping only standard fields.
-  const { publicKey: _pk, publicKeyAlgorithm: _alg, authenticatorData: _ad, ...standardResp } = resp
-
-  return {
-    ...cred,
-    response: standardResp,
-  }
-}
-
-// Passkey enrollment is a two-step flow: the start call returns
-// auth_session + WebAuthn options (no ID). Completion POSTs the credential
-// back to the same endpoint and Auth0 creates the auth method atomically.
-export async function completePasskeyEnrollment(options: {
-  authSession: string
-  authnResponse: unknown
-}): Promise<EnrollResponse> {
-  const res = await callMyAccountApi("/authentication-methods", {
-    method: "POST",
-    body: JSON.stringify({
-      type: "passkey",
-      auth_session: options.authSession,
-      authn_response: normalizeWebAuthnResponse(options.authnResponse),
-    }),
-  })
-  if (!res.ok) {
-    const body = await readErrorBody(res)
-    console.error("[my-account] completePasskeyEnrollment failed", {
-      status: res.status,
-      statusText: res.statusText,
-      errorBody: body,
-      validationErrors: JSON.stringify((body as Record<string, unknown>).validation_errors ?? null),
-    })
-    throw new MyAccountApiError(
-      `Failed to complete passkey enrollment: ${body.detail ?? res.statusText}`,
-      res.status,
-    )
-  }
-  const data = (await res.json()) as EnrollResponse
-  // Auth0 sometimes answers 200 but with a *new* auth_session +
-  // authn_params_public_key instead of a created method — i.e. it silently
-  // restarted enrollment rather than completing it, usually because
-  // authn_response didn't match what it expected. That's not an HTTP error,
-  // so the !res.ok branch above never sees it — log it here instead.
-  if (data.authn_params_public_key) {
-    console.error("[my-account] completePasskeyEnrollment: Auth0 returned 200 but started a new enrollment instead of completing", {
-      responseKeys: Object.keys(data),
-      newAuthSession: data.auth_session,
-    })
+  // Passkey (and possibly other) creation responses carry no `id` in the
+  // body at all — per Auth0's My Account API spec, PasskeyCreationResponse
+  // is just {auth_session, authn_params_public_key}. The pending method's id
+  // (e.g. "passkey|new") only comes back in the Location header. Without
+  // this, completion has nothing to target /authentication-methods/{id}/verify
+  // with, and falls back to re-POSTing the base endpoint — which Auth0
+  // doesn't treat as completion; it just reissues a fresh challenge.
+  if (!data.id) {
+    const location = res.headers.get("location")
+    if (location) {
+      const pathname = new URL(location, getBaseUrl()).pathname
+      const idFromLocation = decodeURIComponent(pathname.split("/").pop() ?? "")
+      if (idFromLocation) data.id = idFromLocation
+    }
   }
   return data
 }
 
+// Passkey completion goes through this same endpoint (type discriminated by
+// id, e.g. "passkey|new") — the base /authentication-methods endpoint has no
+// valid completion path; re-POSTing to it just starts a new enrollment
+// attempt instead of confirming this one. The route handler
+// (app/api/account/authentication-methods/[id]/verify/route.ts) strips
+// @simplewebauthn's non-standard response fields before calling this.
 export async function verifyAuthenticationMethod(
   id: string,
   body: VerifyBody,

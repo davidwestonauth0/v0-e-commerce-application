@@ -232,7 +232,20 @@ export async function deleteAuthenticationMethod(id: string): Promise<void> {
   }
 }
 
-export type EnrollmentType = "totp" | "passkey" | "phone"
+export type EnrollmentType = "totp" | "passkey" | "phone" | "password"
+
+// Password-specific policy Auth0 returns from the start call — the actual
+// new_password (verify step) must satisfy this before Auth0 will confirm it.
+export interface PasswordPolicy {
+  complexity?: {
+    min_length?: number
+    character_types?: Array<"uppercase" | "lowercase" | "number" | "special">
+    character_type_rule?: "all" | "three_of_four"
+  }
+  history?: { active?: boolean; size?: number }
+  dictionary?: { active?: boolean }
+  [key: string]: unknown
+}
 
 export interface EnrollResponse {
   id: string
@@ -242,6 +255,8 @@ export interface EnrollResponse {
   secret?: string
   // Passkey-specific (WebAuthn registration options)
   authn_params_public_key?: unknown
+  // Password-specific — the policy new_password must satisfy at verify time
+  policy?: PasswordPolicy
   // Some Auth0 tenants nest WebAuthn options under a different key
   auth_session?: string
   [key: string]: unknown
@@ -250,6 +265,7 @@ export interface EnrollResponse {
 export type VerifyBody =
   | { auth_session?: string; otp_code: string }
   | { auth_session?: string; authn_response: unknown }
+  | { auth_session?: string; new_password: string }
 
 export async function enrollAuthenticationMethod(
   input: {
@@ -257,6 +273,15 @@ export async function enrollAuthenticationMethod(
     name?: string
     phone_number?: string
     preferred_authentication_method?: "sms" | "voice"
+    // Passkey-only. Tells Auth0 to populate excludeCredentials in the
+    // WebAuthn creation options with the user's already-enrolled passkeys,
+    // so the platform authenticator refuses to silently hand back an
+    // existing credential instead of creating a new one. Without it, a user
+    // with a passkey already enrolled can get a completion call keyed to a
+    // credential Auth0 already knows about — which isn't a fresh enrollment,
+    // so Auth0 just reissues a new challenge instead of erroring (200 OK,
+    // but with a fresh auth_session/authn_params_public_key again).
+    use_exclude_credentials?: boolean
   },
 ): Promise<EnrollResponse> {
   const res = await callMyAccountApi("/authentication-methods", {

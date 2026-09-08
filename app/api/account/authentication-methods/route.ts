@@ -9,7 +9,7 @@ import {
   type EnrollmentType,
 } from "@/lib/auth0-myaccount"
 
-const ALLOWED_TYPES: EnrollmentType[] = ["totp", "passkey", "phone"]
+const ALLOWED_TYPES: EnrollmentType[] = ["totp", "passkey", "phone", "password"]
 
 async function requireSession() {
   if (!auth0) {
@@ -95,6 +95,12 @@ export async function POST(request: NextRequest) {
         preferred_authentication_method:
           body.preferred_authentication_method === "voice" ? "voice" : "sms",
       }),
+      // Excludes the user's already-enrolled passkeys from this challenge —
+      // without it, re-registering from the same authenticator/platform can
+      // silently return the existing credential instead of a new one, which
+      // Auth0 can't complete as an enrollment (see the comment on
+      // use_exclude_credentials in lib/auth0-myaccount.ts).
+      ...(type === "passkey" && { use_exclude_credentials: true }),
     })
     return NextResponse.json({ data })
   } catch (err) {

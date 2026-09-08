@@ -21,6 +21,7 @@ import type { AuthenticationMethod } from "@/lib/auth0-myaccount"
 import { TotpEnrollmentDialog } from "@/components/account/totp-enrollment-dialog"
 import { PasskeyEnrollmentButton } from "@/components/account/passkey-enrollment-button"
 import { PhoneEnrollmentDialog } from "@/components/account/phone-enrollment-dialog"
+import { PasswordChangeDialog } from "@/components/account/password-change-dialog"
 
 interface SecuritySectionProps {
   methods: AuthenticationMethod[]
@@ -37,6 +38,7 @@ const TYPE_LABELS: Record<string, string> = {
   passkey: "Passkey",
   recovery_code: "Recovery code",
   guardian: "Auth0 Guardian",
+  password: "Password",
 }
 
 function formatType(type: string): string {
@@ -80,6 +82,7 @@ export function SecuritySection({ methods, error }: SecuritySectionProps) {
         </div>
         {!error && (
           <div className="flex items-center gap-2">
+            <PasswordChangeDialog />
             <PasskeyEnrollmentButton />
             <TotpEnrollmentDialog />
             <PhoneEnrollmentDialog />
@@ -133,40 +136,46 @@ export function SecuritySection({ methods, error }: SecuritySectionProps) {
                     </p>
                   )}
                 </div>
-                <AlertDialog>
-                  <AlertDialogTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={isPending}
-                      aria-label={`Remove ${formatType(method.type)}`}
-                    >
-                      {isPending ? (
-                        <Spinner className="h-4 w-4" />
-                      ) : (
-                        <Trash2 className="h-4 w-4" />
-                      )}
-                    </Button>
-                  </AlertDialogTrigger>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>Remove this authentication method?</AlertDialogTitle>
-                      <AlertDialogDescription>
-                        You&apos;ll no longer be able to use{" "}
-                        <span className="font-medium">{formatType(method.type)}</span>
-                        {identifier ? ` (${identifier})` : ""} to sign in. If this is
-                        your only second factor, removing it may weaken your
-                        account&apos;s security.
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel>Cancel</AlertDialogCancel>
-                      <AlertDialogAction onClick={() => handleRemove(method.id)}>
-                        Remove
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
+                {/* Password isn't removable the same way as a second factor —
+                    it's the primary database-connection credential, so this
+                    surfaces PasswordChangeDialog above instead of a delete
+                    action. */}
+                {method.type !== "password" && (
+                  <AlertDialog>
+                    <AlertDialogTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={isPending}
+                        aria-label={`Remove ${formatType(method.type)}`}
+                      >
+                        {isPending ? (
+                          <Spinner className="h-4 w-4" />
+                        ) : (
+                          <Trash2 className="h-4 w-4" />
+                        )}
+                      </Button>
+                    </AlertDialogTrigger>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>Remove this authentication method?</AlertDialogTitle>
+                        <AlertDialogDescription>
+                          You&apos;ll no longer be able to use{" "}
+                          <span className="font-medium">{formatType(method.type)}</span>
+                          {identifier ? ` (${identifier})` : ""} to sign in. If this is
+                          your only second factor, removing it may weaken your
+                          account&apos;s security.
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                        <AlertDialogAction onClick={() => handleRemove(method.id)}>
+                          Remove
+                        </AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                )}
               </div>
             )
           })}

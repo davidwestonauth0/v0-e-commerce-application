@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation"
 import Link from "next/link"
-import { auth0, getUserWithClaims, isAuth0Configured, ORDERS_AUDIENCE } from "@/lib/auth0"
+import { auth0, getUserWithClaims, isAuth0Configured, sessionHasScope, ORDERS_AUDIENCE } from "@/lib/auth0"
 import {
   listAuthenticationMethods,
   listConnections,
@@ -13,7 +13,7 @@ import {
   listOrdersForCurrentUser,
   type OrderWithItems,
 } from "@/lib/api/orders-client"
-import { prefillFromUser, buildAddressStepUpUrl, SESSION_SCOPE } from "@/lib/checkout/prefill"
+import { prefillFromUser, buildAddressStepUpUrl } from "@/lib/checkout/prefill"
 import { AddressForm } from "@/components/account/address-form"
 import { EmailVerificationCard } from "@/components/account/email-verification-card"
 import { Button } from "@/components/ui/button"
@@ -66,23 +66,18 @@ export default async function AccountPage() {
   const userWithClaims = (await getUserWithClaims()) ?? session.user
 
   // Sensitive-scope step-up: the whole account page requires update:address —
-  // its presence in the session's access token is the proof MFA was completed
-  // (see auth0-actions/post-login-stepup-address.js). Deliberately NOT
-  // refresh: true — right after the step-up redirect completes, the session
-  // already holds a fresh token bearing the scope; forcing a refresh here
-  // discards it and requests a new one via a refresh_token grant, which our
-  // Action's allowRememberBrowser: false rejects with mfa_required every
-  // time, looping forever. Only force a refresh if there's no cached scope.
-  let hasStepUpScope = false
-  try {
-    const result = await auth0.getAccessToken({
-      audience: ORDERS_AUDIENCE || undefined,
-      scope: `${SESSION_SCOPE} update:address`,
-    })
-    hasStepUpScope = Boolean(result.scope?.split(" ").includes("update:address"))
-  } catch {
-    hasStepUpScope = false
-  }
+  // its presence in the session's already-granted token is the proof MFA was
+  // completed (see auth0-actions/post-login-stepup-address.js). This reads
+  // the cached scope directly rather than calling auth0.getAccessToken(),
+  // which — if the scope isn't already cached — falls back to a silent
+  // refresh_token grant. Refresh grants don't go through /authorize, so they
+  // bypass the step-up Action entirely: once a user has consented to
+  // update:address even once, a refresh-token check would silently keep
+  // handing it back forever, with no way to force MFA again short of
+  // revoking the grant at Auth0. Redirecting through buildAddressStepUpUrl
+  // whenever the scope isn't already cached ensures the check only ever
+  // succeeds via a real interactive /authorize transaction.
+  const hasStepUpScope = await sessionHasScope("update:address", ORDERS_AUDIENCE || undefined)
   if (!hasStepUpScope) {
     redirect(buildAddressStepUpUrl("/account"))
   }

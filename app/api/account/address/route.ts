@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth0, ORDERS_AUDIENCE } from "@/lib/auth0"
-import { SESSION_SCOPE } from "@/lib/checkout/prefill"
+import { auth0, sessionHasScope, ORDERS_AUDIENCE } from "@/lib/auth0"
 import { updateUserAddress, ManagementApiError } from "@/lib/auth0-management"
 
 export async function POST(request: NextRequest) {
@@ -15,17 +14,10 @@ export async function POST(request: NextRequest) {
 
   // Re-verify the sensitive scope server-side — the page-level gate is not
   // sufficient on its own, same reasoning as requireScope on the Orders API.
-  // No refresh: true here either — see the comment in account/page.tsx.
-  let hasStepUpScope = false
-  try {
-    const result = await auth0.getAccessToken({
-      audience: ORDERS_AUDIENCE || undefined,
-      scope: `${SESSION_SCOPE} update:address`,
-    })
-    hasStepUpScope = Boolean(result.scope?.split(" ").includes("update:address"))
-  } catch {
-    hasStepUpScope = false
-  }
+  // Reads the cached scope directly rather than calling auth0.getAccessToken()
+  // — see the comment on sessionHasScope in lib/auth0.ts for why a refresh
+  // fallback there would silently bypass step-up.
+  const hasStepUpScope = await sessionHasScope("update:address", ORDERS_AUDIENCE || undefined)
   if (!hasStepUpScope) {
     return NextResponse.json({ error: "Missing required scope: update:address" }, { status: 403 })
   }

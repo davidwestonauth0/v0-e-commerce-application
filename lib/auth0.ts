@@ -74,6 +74,34 @@ export async function getUser() {
   }
 }
 
+// Pure read of the session's cached token data — never calls getAccessToken()
+// and so can never trigger a silent refresh_token grant. Used to gate
+// sensitive-scope step-up (e.g. update:address): if the granted scope isn't
+// already cached, the caller must redirect through an interactive /authorize
+// transaction (buildAddressStepUpUrl) rather than let the SDK silently
+// re-mint a token via refresh_token — a refresh grant bypasses our Login-flow
+// step-up Action entirely (it doesn't go through /authorize), so it would
+// happily hand back update:address forever once a user has consented to it
+// once, with no way to force MFA again short of revoking the grant at Auth0.
+export async function sessionHasScope(scope: string, audience?: string): Promise<boolean> {
+  if (!auth0) return false
+  let session
+  try {
+    session = await auth0.getSession()
+  } catch {
+    return false
+  }
+  if (!session) return false
+
+  const globalAudience = ORDERS_AUDIENCE || undefined
+  const matchesAudience = !audience || audience === (session.tokenSet.audience ?? globalAudience)
+  const grantedScope = matchesAudience
+    ? session.tokenSet.scope
+    : session.accessTokens?.find((t) => t.audience === audience)?.scope
+
+  return Boolean(grantedScope?.split(" ").includes(scope))
+}
+
 // The SDK populates session.user from /userinfo, which silently drops
 // non-namespaced custom claims (street, city, county, postcode). The ID token
 // always carries them. This helper merges the ID token payload into the session

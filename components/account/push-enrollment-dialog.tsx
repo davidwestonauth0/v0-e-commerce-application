@@ -126,17 +126,29 @@ export function PushEnrollmentDialog() {
           body: JSON.stringify({ auth_session: authSession }),
         },
       )
+      // Auth0's My Account API can answer this endpoint with a non-error
+      // status before the user has actually approved the push on their
+      // device — res.ok alone isn't proof of completion. The body's
+      // `confirmed` field (per Auth0's spec) is the real signal; treating
+      // any 2xx as done made this close instantly, before there was any
+      // chance to even scan the QR code.
       if (res.ok || res.status === 204) {
-        if (cancelledRef.current) return
-        setIsPolling(false)
-        toast.success("Push notifications enabled")
-        setOpen(false)
-        reset()
-        router.refresh()
-        return
+        const body = await res.json().catch(() => ({}))
+        const confirmed = Boolean(body?.data?.confirmed)
+        console.log("[push] verify response:", { status: res.status, confirmed, body })
+        if (confirmed) {
+          if (cancelledRef.current) return
+          setIsPolling(false)
+          toast.success("Push notifications enabled")
+          setOpen(false)
+          reset()
+          router.refresh()
+          return
+        }
+      } else {
+        const body = await res.json().catch(() => ({}))
+        console.log("[push] verify not yet confirmed:", body)
       }
-      const body = await res.json().catch(() => ({}))
-      console.log("[push] verify not yet confirmed:", body)
     } catch (err) {
       console.log("[push] verify poll error:", err)
     }

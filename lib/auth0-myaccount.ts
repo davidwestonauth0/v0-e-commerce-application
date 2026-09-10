@@ -326,16 +326,32 @@ export async function enrollAuthenticationMethod(
   return data
 }
 
+export interface VerifyResponse {
+  id?: string
+  type?: string
+  confirmed?: boolean
+  [key: string]: unknown
+}
+
 // Passkey completion goes through this same endpoint (type discriminated by
 // id, e.g. "passkey|new") — the base /authentication-methods endpoint has no
 // valid completion path; re-POSTing to it just starts a new enrollment
 // attempt instead of confirming this one. The route handler
 // (app/api/account/authentication-methods/[id]/verify/route.ts) strips
 // @simplewebauthn's non-standard response fields before calling this.
+//
+// Returns the parsed response rather than void — per Auth0's spec the only
+// real success signal is a 201 body with confirmed: true. res.ok alone isn't
+// sufficient: it's true for ANY 2xx status, and push-notification enrollment
+// specifically can respond 2xx before the user has actually approved on
+// their device (observed: the very first poll, immediately after starting
+// enrollment, already got a non-error response). Treating res.ok as
+// "confirmed" made the push dialog close instantly, before there was any
+// chance to scan the QR code or approve anything.
 export async function verifyAuthenticationMethod(
   id: string,
   body: VerifyBody,
-): Promise<void> {
+): Promise<VerifyResponse> {
   const res = await callMyAccountApi(
     `/authentication-methods/${encodeURIComponent(id)}/verify`,
     { method: "POST", body: JSON.stringify(body) },
@@ -355,6 +371,14 @@ export async function verifyAuthenticationMethod(
       `Failed to verify authentication method: ${errBody.detail || res.statusText}`,
       res.status,
     )
+  }
+  if (res.status === 204) return {}
+  try {
+    const data = (await res.clone().json()) as VerifyResponse
+    console.log("[my-account] verify response:", { id, status: res.status, data })
+    return data
+  } catch {
+    return {}
   }
 }
 

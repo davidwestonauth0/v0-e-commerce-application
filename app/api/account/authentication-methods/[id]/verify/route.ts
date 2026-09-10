@@ -70,8 +70,16 @@ export async function POST(
   }
 
   try {
-    await verifyAuthenticationMethod(id, body)
-    return new NextResponse(null, { status: 204 })
+    const data = await verifyAuthenticationMethod(id, body)
+    // Body carries `confirmed` explicitly rather than a bare 204 — Auth0's
+    // My Account API can answer push-notification verify with a non-error
+    // status before the user has actually approved on their device, so a
+    // caller polling this (push-enrollment-dialog.tsx) needs the real
+    // confirmed flag to distinguish "still pending" from "actually done,"
+    // not just HTTP success. TOTP/phone/passkey completion is unaffected —
+    // they only ever get a non-error response once truly verified, so their
+    // callers can keep treating any 200 here as success.
+    return NextResponse.json({ data })
   } catch (err) {
     const status = err instanceof MyAccountApiError && err.status ? err.status : 500
     const message = err instanceof Error ? err.message : "Unknown error"

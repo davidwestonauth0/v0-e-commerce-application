@@ -7,6 +7,7 @@ import { Bell } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
+import { pushSuppressRefresh } from "@/lib/suppress-refresh"
 import {
   Dialog,
   DialogClose,
@@ -124,6 +125,19 @@ export function PushEnrollmentDialog() {
   }
 
   useEffect(() => stopPolling, [])
+
+  // SessionRefresher calls router.refresh() when the tab regains focus —
+  // exactly what happens when the user switches to the Guardian app to
+  // approve the push, then switches back. That refresh re-fetches the whole
+  // Server Component tree and can remount client subtrees below it,
+  // including this dialog, silently resetting isPolling/enrollment/open back
+  // to their initial values mid-flow. Hold the veto for as long as a poll is
+  // actually in flight so that focus-regain doesn't blow the dialog away
+  // right when the user comes back to see it confirm.
+  useEffect(() => {
+    if (!isPolling) return
+    return pushSuppressRefresh()
+  }, [isPolling])
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>

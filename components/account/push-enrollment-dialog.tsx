@@ -133,12 +133,24 @@ export function PushEnrollmentDialog() {
           Add push notifications
         </Button>
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent
+        // While a poll is in flight, the auth_session on Auth0's side is
+        // still live and can still be confirmed — closing the dialog here
+        // (whether by outside click, Escape, or a mobile browser treating
+        // switching to the Guardian app and back as an outside interaction)
+        // stops pollOnce's recursive setTimeout for good via the unmount
+        // cleanup below, so the approval the user is about to give on their
+        // device would never get picked up. Block dismissal by anything
+        // other than the explicit Cancel button while polling.
+        onPointerDownOutside={(e) => { if (isPolling) e.preventDefault() }}
+        onInteractOutside={(e) => { if (isPolling) e.preventDefault() }}
+        onEscapeKeyDown={(e) => { if (isPolling) e.preventDefault() }}
+      >
         <DialogHeader>
           <DialogTitle>Add push notifications</DialogTitle>
           <DialogDescription>
             Scan the QR code with the Auth0 Guardian app, then approve the
-            request it sends you.
+            request it sends you. Keep this open until it confirms.
           </DialogDescription>
         </DialogHeader>
 

@@ -36,6 +36,57 @@ interface EnrollResponse {
 const POLL_INTERVAL_MS = 3000
 const POLL_TIMEOUT_MS = 2 * 60 * 1000
 
+// Persisted across the exact interruption this flow requires — leaving the
+// tab to approve the push in the Auth0 Guardian app. On mobile this isn't
+// just a focus change: backgrounding the tab commonly gets it discarded
+// under memory pressure, and coming back re-loads the page from scratch,
+// wiping all in-memory React state (suppressing SessionRefresher's
+// router.refresh() can't help — there's no component left alive to suppress
+// anything). sessionStorage survives that reload, so on remount this can
+// notice a still-valid pending enrollment and resume polling automatically,
+// the same pattern lib/agent/chat-persistence.ts uses for the guest sign-in
+// redirect round trip.
+const STORAGE_KEY = "maison_push_enrollment"
+
+interface PendingPushEnrollment {
+  id: string
+  authSession: string
+  deadline: number
+  barcodeUri?: string
+}
+
+function loadPending(): PendingPushEnrollment | null {
+  try {
+    const raw = sessionStorage.getItem(STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as PendingPushEnrollment
+    if (!parsed.id || !parsed.authSession || !parsed.deadline) return null
+    if (Date.now() >= parsed.deadline) {
+      sessionStorage.removeItem(STORAGE_KEY)
+      return null
+    }
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+function savePending(pending: PendingPushEnrollment): void {
+  try {
+    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(pending))
+  } catch {
+    // Storage unavailable/full — resume-after-reload just won't work.
+  }
+}
+
+function clearPending(): void {
+  try {
+    sessionStorage.removeItem(STORAGE_KEY)
+  } catch {
+    // ignore
+  }
+}
+
 export function PushEnrollmentDialog() {
   const router = useRouter()
   const [open, setOpen] = useState(false)
@@ -53,6 +104,7 @@ export function PushEnrollmentDialog() {
 
   function reset() {
     stopPolling()
+    clearPending()
     setEnrollment(null)
     setIsStarting(false)
     setIsPolling(false)
@@ -91,10 +143,18 @@ export function PushEnrollmentDialog() {
     if (cancelledRef.current) return
     if (Date.now() >= deadline) {
       setIsPolling(false)
+      clearPending()
       toast.error("Approval not received in time — open Auth0 Guardian and try again")
       return
     }
     pollTimerRef.current = setTimeout(() => pollOnce(id, authSession, deadline), POLL_INTERVAL_MS)
+  }
+
+  function beginPolling(pending: PendingPushEnrollment) {
+    cancelledRef.current = false
+    setIsPolling(true)
+    savePending(pending)
+    pollOnce(pending.id, pending.authSession, pending.deadline)
   }
 
   async function start() {
@@ -114,9 +174,12 @@ export function PushEnrollmentDialog() {
         throw new Error("Push enrollment failed: missing id or auth_session in start response")
       }
       setEnrollment(data)
-      cancelledRef.current = false
-      setIsPolling(true)
-      pollOnce(data.id, data.auth_session, Date.now() + POLL_TIMEOUT_MS)
+      beginPolling({
+        id: data.id,
+        authSession: data.auth_session,
+        deadline: Date.now() + POLL_TIMEOUT_MS,
+        barcodeUri: data.barcode_uri,
+      })
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not start enrollment")
     } finally {
@@ -125,6 +188,20 @@ export function PushEnrollmentDialog() {
   }
 
   useEffect(() => stopPolling, [])
+
+  // Resume-on-mount: if the tab got discarded/reloaded (see the STORAGE_KEY
+  // comment above) while a poll was in flight, sessionStorage still has it —
+  // pick it back up and reopen the dialog instead of leaving the user with
+  // no visible sign anything was in progress, and no way for the approval
+  // they're about to give (or already gave) to ever get picked up.
+  useEffect(() => {
+    const pending = loadPending()
+    if (!pending) return
+    setEnrollment({ id: pending.id, type: "push-notification", auth_session: pending.authSession, barcode_uri: pending.barcodeUri })
+    setOpen(true)
+    beginPolling(pending)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // SessionRefresher calls router.refresh() when the tab regains focus —
   // exactly what happens when the user switches to the Guardian app to

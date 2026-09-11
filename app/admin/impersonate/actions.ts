@@ -9,6 +9,7 @@ import {
   setPendingRedemptionCookie,
   ImpersonationError,
 } from "@/lib/admin/impersonation"
+import { startImpersonationCibaRequest, waitForCibaApproval } from "@/lib/mcp/ciba"
 
 export type SearchUsersResult =
   | { ok: true; users: ManagementUserSummary[] }
@@ -112,6 +113,38 @@ export async function startImpersonation(
 
   const adminClientIp = await getAdminClientIp()
   console.log("[impersonation/actions] admin client IP:", { adminClientIp })
+
+  try {
+    const cibaRequest = await startImpersonationCibaRequest({
+      targetUserSub: targetUserId,
+      adminEmail: session.user?.email ?? "support agent",
+    })
+    console.log("[impersonation/actions] CIBA approval requested:", {
+      targetUserId,
+      authReqId: cibaRequest.auth_req_id,
+    })
+    const approval = await waitForCibaApproval(cibaRequest.auth_req_id, 5, 120)
+    if (!approval.approved) {
+      console.warn("[impersonation/actions] CIBA approval not granted:", {
+        targetUserId,
+        reason: approval.reason,
+      })
+      return {
+        ok: false,
+        error: `User did not approve support access: ${approval.reason ?? "denied"}`,
+      }
+    }
+    console.log("[impersonation/actions] CIBA approval granted:", { targetUserId })
+  } catch (err) {
+    console.error("[impersonation/actions] CIBA approval request failed:", {
+      targetUserId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Failed to request user approval",
+    }
+  }
 
   let redirectUrl: string
   try {

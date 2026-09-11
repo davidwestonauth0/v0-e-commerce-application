@@ -92,6 +92,73 @@ export async function startCibaRequest(options: {
   return res.json() as Promise<CibaStartResult>
 }
 
+export interface CibaApprovalResult {
+  approved: boolean
+  reason?: string
+}
+
+export async function startImpersonationCibaRequest(options: {
+  targetUserSub: string
+  adminEmail: string
+}): Promise<CibaStartResult> {
+  const domain = AUTH0_DOMAIN
+  if (!domain) throw new Error("AUTH0_DOMAIN is not configured")
+  const { clientId, clientSecret } = getClientCredentials()
+
+  const iss = `https://${domain}/`
+  const loginHint = JSON.stringify({ format: "iss_sub", iss, sub: options.targetUserSub })
+
+  // @ is not in Auth0's allowed binding_message charset (alphanumeric + +-_.,:#)
+  const safeAdmin = options.adminEmail.replace("@", ".").slice(0, 30)
+  const bindingMessage = `Maison: support access by ${safeAdmin}`.slice(0, 64)
+
+  const params = new URLSearchParams({
+    client_id: clientId,
+    client_secret: clientSecret,
+    login_hint: loginHint,
+    scope: "openid",
+    binding_message: bindingMessage,
+    // requested_expiry omitted (defaults to ≤300) → Guardian push channel
+  })
+
+  const res = await fetch(`https://${domain}/bc-authorize`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: params.toString(),
+  })
+
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as {
+      error?: string
+      error_description?: string
+    }
+    throw new Error(
+      err.error_description ?? err.error ?? `CIBA initiation failed (${res.status})`,
+    )
+  }
+
+  return res.json() as Promise<CibaStartResult>
+}
+
+/**
+ * Polls until the CIBA request is approved, denied, or the max wait elapses.
+ * Returns { approved: true } on success, { approved: false, reason } otherwise.
+ */
+export async function waitForCibaApproval(
+  authReqId: string,
+  intervalSeconds: number,
+  maxWaitSeconds: number,
+): Promise<CibaApprovalResult> {
+  const deadline = Date.now() + maxWaitSeconds * 1000
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, intervalSeconds * 1000))
+    const result = await pollCibaRequest(authReqId)
+    if (result.status === "approved") return { approved: true }
+    if (result.status === "denied") return { approved: false, reason: result.reason }
+  }
+  return { approved: false, reason: "timed out waiting for user approval" }
+}
+
 export type CibaPollStatus =
   | { status: "pending" }
   | { status: "approved" }

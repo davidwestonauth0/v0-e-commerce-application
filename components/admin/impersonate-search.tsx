@@ -12,7 +12,7 @@ import {
 } from "@/app/admin/impersonate/actions"
 import type { ManagementUserSummary } from "@/lib/auth0-management"
 
-const POLL_INTERVAL_MS = 3000
+const DEFAULT_POLL_INTERVAL_MS = 5000
 
 export function ImpersonateSearch() {
   const [email, setEmail] = useState("")
@@ -51,14 +51,21 @@ export function ImpersonateSearch() {
     }
   }
 
-  async function pollOnce(userId: string, authReqId: string, deadline: number): Promise<void> {
+  async function pollOnce(
+    userId: string,
+    authReqId: string,
+    deadline: number,
+    intervalMs: number,
+  ): Promise<void> {
     if (cancelledRef.current) return
     const result = await pollImpersonationApproval(authReqId)
+    console.log("[impersonate] poll response:", { authReqId, result, remainingMs: deadline - Date.now() })
 
     if (result.status === "approved") {
       if (cancelledRef.current) return
       setStatusText("Approved — signing in as this user…")
       const complete = await completeImpersonation(userId)
+      console.log("[impersonate] completeImpersonation response:", complete)
       if (cancelledRef.current) return
       if (complete.ok) {
         // Hard navigation, not router.push — this URL bounces through
@@ -86,11 +93,12 @@ export function ImpersonateSearch() {
 
     // status === "pending"
     if (Date.now() >= deadline) {
+      console.log("[impersonate] poll deadline reached, giving up:", { authReqId })
       setError("User did not respond in time — the push request expired.")
       reset()
       return
     }
-    setTimeout(() => pollOnce(userId, authReqId, deadline), POLL_INTERVAL_MS)
+    setTimeout(() => pollOnce(userId, authReqId, deadline, intervalMs), intervalMs)
   }
 
   async function handleImpersonate(userId: string) {
@@ -109,7 +117,8 @@ export function ImpersonateSearch() {
 
     setStatusText("Waiting for user to approve on their device…")
     const deadline = Date.now() + started.expiresInSeconds * 1000
-    pollOnce(userId, started.authReqId, deadline)
+    const intervalMs = Math.max(started.intervalSeconds * 1000, DEFAULT_POLL_INTERVAL_MS)
+    pollOnce(userId, started.authReqId, deadline, intervalMs)
   }
 
   return (

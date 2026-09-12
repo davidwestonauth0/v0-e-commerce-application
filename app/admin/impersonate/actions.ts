@@ -20,7 +20,7 @@ export type SearchUsersResult =
   | { ok: false; error: string }
 
 export type StartImpersonationResult =
-  | { ok: true; authReqId: string; expiresInSeconds: number }
+  | { ok: true; authReqId: string; expiresInSeconds: number; intervalSeconds: number }
   | { ok: false; error: string }
 
 export type PollImpersonationApprovalResult =
@@ -125,6 +125,7 @@ export async function startImpersonation(targetUserId: string): Promise<StartImp
       ok: true,
       authReqId: cibaRequest.auth_req_id,
       expiresInSeconds: cibaRequest.expires_in,
+      intervalSeconds: cibaRequest.interval,
     }
   } catch (err) {
     console.error("[impersonation/actions] CIBA approval request failed:", {

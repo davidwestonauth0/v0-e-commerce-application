@@ -9,7 +9,11 @@ import {
   setPendingRedemptionCookie,
   ImpersonationError,
 } from "@/lib/admin/impersonation"
-import { startImpersonationCibaRequest, waitForCibaApproval } from "@/lib/mcp/ciba"
+import {
+  startImpersonationCibaRequest,
+  waitForCibaApproval,
+  getImpersonationClientCredentials,
+} from "@/lib/mcp/ciba"
 
 export type SearchUsersResult =
   | { ok: true; users: ManagementUserSummary[] }
@@ -123,7 +127,12 @@ export async function startImpersonation(
       targetUserId,
       authReqId: cibaRequest.auth_req_id,
     })
-    const approval = await waitForCibaApproval(cibaRequest.auth_req_id, 5, 120)
+    const approval = await waitForCibaApproval(
+      cibaRequest.auth_req_id,
+      5,
+      120,
+      getImpersonationClientCredentials(),
+    )
     if (!approval.approved) {
       console.warn("[impersonation/actions] CIBA approval not granted:", {
         targetUserId,

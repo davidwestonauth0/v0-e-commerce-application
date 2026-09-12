@@ -97,13 +97,30 @@ export interface CibaApprovalResult {
   reason?: string
 }
 
+export type CibaCredentials = { clientId: string; clientSecret: string }
+
+export function getImpersonationClientCredentials(): CibaCredentials {
+  // Impersonation CIBA must use the main RWA client (AUTH0_CLIENT_ID), not the
+  // MCP M2M client — the MCP client is not CIBA-enabled on the tenant.
+  // CIBA_CLIENT_ID is still honoured if explicitly set (e.g. a dedicated
+  // back-channel client), but we skip the MCP_CLIENT_ID fallback entirely.
+  const clientId = process.env.CIBA_CLIENT_ID ?? process.env.AUTH0_CLIENT_ID ?? ""
+  const clientSecret = process.env.CIBA_CLIENT_SECRET ?? process.env.AUTH0_CLIENT_SECRET ?? ""
+  if (!clientId || !clientSecret) {
+    throw new Error(
+      "Impersonation CIBA credentials not configured. Set AUTH0_CLIENT_ID and AUTH0_CLIENT_SECRET.",
+    )
+  }
+  return { clientId, clientSecret }
+}
+
 export async function startImpersonationCibaRequest(options: {
   targetUserSub: string
   adminEmail: string
 }): Promise<CibaStartResult> {
   const domain = AUTH0_DOMAIN
   if (!domain) throw new Error("AUTH0_DOMAIN is not configured")
-  const { clientId, clientSecret } = getClientCredentials()
+  const { clientId, clientSecret } = getImpersonationClientCredentials()
 
   const iss = `https://${domain}/`
   const loginHint = JSON.stringify({ format: "iss_sub", iss, sub: options.targetUserSub })
@@ -148,11 +165,12 @@ export async function waitForCibaApproval(
   authReqId: string,
   intervalSeconds: number,
   maxWaitSeconds: number,
+  credentials?: CibaCredentials,
 ): Promise<CibaApprovalResult> {
   const deadline = Date.now() + maxWaitSeconds * 1000
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, intervalSeconds * 1000))
-    const result = await pollCibaRequest(authReqId)
+    const result = await pollCibaRequest(authReqId, credentials)
     if (result.status === "approved") return { approved: true }
     if (result.status === "denied") return { approved: false, reason: result.reason }
   }
@@ -168,10 +186,13 @@ export type CibaPollStatus =
  * POST /oauth/token with the CIBA grant — polls once.
  * Returns pending / approved / denied without throwing for expected states.
  */
-export async function pollCibaRequest(authReqId: string): Promise<CibaPollStatus> {
+export async function pollCibaRequest(
+  authReqId: string,
+  credentials?: CibaCredentials,
+): Promise<CibaPollStatus> {
   const domain = AUTH0_DOMAIN
   if (!domain) throw new Error("AUTH0_DOMAIN is not configured")
-  const { clientId, clientSecret } = getClientCredentials()
+  const { clientId, clientSecret } = credentials ?? getClientCredentials()
 
   const params = new URLSearchParams({
     grant_type: "urn:openid:params:grant-type:ciba",

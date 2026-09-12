@@ -11,7 +11,7 @@ import {
 } from "@/lib/admin/impersonation"
 import {
   startImpersonationCibaRequest,
-  waitForCibaApproval,
+  pollCibaRequest,
   getImpersonationClientCredentials,
 } from "@/lib/mcp/ciba"
 
@@ -20,6 +20,16 @@ export type SearchUsersResult =
   | { ok: false; error: string }
 
 export type StartImpersonationResult =
+  | { ok: true; authReqId: string; expiresInSeconds: number }
+  | { ok: false; error: string }
+
+export type PollImpersonationApprovalResult =
+  | { status: "pending" }
+  | { status: "approved" }
+  | { status: "denied"; reason: string }
+  | { status: "error"; error: string }
+
+export type CompleteImpersonationResult =
   | { ok: true; redirectUrl: string }
   | { ok: false; error: string }
 
@@ -76,18 +86,12 @@ export async function searchUsers(email: string): Promise<SearchUsersResult> {
   }
 }
 
-// Returns the redirect URL rather than calling redirect() itself — this hop
-// bounces through Auth0's own domain (logout, then the login/authorize
-// dance) and needs cookies to actually be set/cleared along the way, which
-// requires a real top-level browser navigation. redirect() from a Server
-// Action instead triggers a soft, fetch-based client-side transition for
-// same-origin-looking paths like /auth/logout, which can't carry that off —
-// confirmed via the network tab showing an _rsc-tagged fetch/redirect chain
-// that dead-ends in a CORS error hitting Auth0's /authorize directly. The
-// caller must do a hard navigation (window.location.assign) with this URL.
-export async function startImpersonation(
-  targetUserId: string,
-): Promise<StartImpersonationResult> {
+// Kicks off the CIBA push to the target user and returns immediately with
+// auth_req_id — the caller (impersonate-search.tsx) polls
+// pollImpersonationApproval() client-side so the admin sees live
+// "waiting for approval" status instead of a single Server Action blocking
+// silently for up to two minutes.
+export async function startImpersonation(targetUserId: string): Promise<StartImpersonationResult> {
   console.log("[impersonation/actions] startImpersonation called:", { targetUserId })
   try {
     await requireImpersonationRole()
@@ -104,46 +108,24 @@ export async function startImpersonation(
     return { ok: false, error: "Auth0 not configured" }
   }
   const session = await auth0.getSession()
-  const adminIdToken = session?.tokenSet?.idToken
-  console.log("[impersonation/actions] admin session:", {
-    adminSub: session?.user?.sub,
-    adminEmail: session?.user?.email,
-    hasIdToken: Boolean(adminIdToken),
-  })
-  if (!adminIdToken) {
-    console.error("[impersonation/actions] startImpersonation: no ID token on session")
-    return { ok: false, error: "No ID token on current session — sign out and back in." }
+  if (!session?.user) {
+    return { ok: false, error: "Not signed in" }
   }
-
-  const adminClientIp = await getAdminClientIp()
-  console.log("[impersonation/actions] admin client IP:", { adminClientIp })
 
   try {
     const cibaRequest = await startImpersonationCibaRequest({
       targetUserSub: targetUserId,
-      adminEmail: session.user?.email ?? "support agent",
+      adminEmail: session.user.email ?? "support agent",
     })
     console.log("[impersonation/actions] CIBA approval requested:", {
       targetUserId,
       authReqId: cibaRequest.auth_req_id,
     })
-    const approval = await waitForCibaApproval(
-      cibaRequest.auth_req_id,
-      5,
-      120,
-      getImpersonationClientCredentials(),
-    )
-    if (!approval.approved) {
-      console.warn("[impersonation/actions] CIBA approval not granted:", {
-        targetUserId,
-        reason: approval.reason,
-      })
-      return {
-        ok: false,
-        error: `User did not approve support access: ${approval.reason ?? "denied"}`,
-      }
+    return {
+      ok: true,
+      authReqId: cibaRequest.auth_req_id,
+      expiresInSeconds: cibaRequest.expires_in,
     }
-    console.log("[impersonation/actions] CIBA approval granted:", { targetUserId })
   } catch (err) {
     console.error("[impersonation/actions] CIBA approval request failed:", {
       targetUserId,
@@ -154,6 +136,85 @@ export async function startImpersonation(
       error: err instanceof Error ? err.message : "Failed to request user approval",
     }
   }
+}
+
+// Single poll — called on an interval by the client, mirroring the pattern
+// push-enrollment-dialog.tsx uses for MFA push enrollment.
+export async function pollImpersonationApproval(
+  authReqId: string,
+): Promise<PollImpersonationApprovalResult> {
+  try {
+    await requireImpersonationRole()
+    const result = await pollCibaRequest(authReqId, getImpersonationClientCredentials())
+    return result
+  } catch (err) {
+    console.error("[impersonation/actions] pollImpersonationApproval failed:", {
+      authReqId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return { status: "error", error: err instanceof Error ? err.message : "Poll failed" }
+  }
+}
+
+// Returns the redirect URL rather than calling redirect() itself — this hop
+// bounces through Auth0's own domain (logout, then the login/authorize
+// dance) and needs cookies to actually be set/cleared along the way, which
+// requires a real top-level browser navigation. redirect() from a Server
+// Action instead triggers a soft, fetch-based client-side transition for
+// same-origin-looking paths like /auth/logout, which can't carry that off —
+// confirmed via the network tab showing an _rsc-tagged fetch/redirect chain
+// that dead-ends in a CORS error hitting Auth0's /authorize directly. The
+// caller must do a hard navigation (window.location.assign) with this URL.
+//
+// Called only after CIBA approval is confirmed client-side — the admin's ID
+// token is fetched fresh right here via a forced refresh rather than at the
+// start of the flow, since it's used as actor_token in the exchange below
+// and Session Delegation rejects one whose exp has already passed. Grabbing
+// it once up front and holding it across the (up to two-minute) CIBA
+// approval wait let it go stale by the time it was finally used.
+export async function completeImpersonation(
+  targetUserId: string,
+): Promise<CompleteImpersonationResult> {
+  console.log("[impersonation/actions] completeImpersonation called:", { targetUserId })
+  try {
+    await requireImpersonationRole()
+  } catch (err) {
+    console.error("[impersonation/actions] completeImpersonation: not authorized", {
+      targetUserId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return { ok: false, error: err instanceof Error ? err.message : "Not authorized" }
+  }
+
+  if (!auth0) {
+    console.error("[impersonation/actions] completeImpersonation: Auth0 not configured")
+    return { ok: false, error: "Auth0 not configured" }
+  }
+
+  try {
+    await auth0.getAccessToken({ refresh: true })
+  } catch (err) {
+    console.error("[impersonation/actions] completeImpersonation: failed to refresh admin session", {
+      targetUserId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return { ok: false, error: "Could not refresh admin session — please sign out and back in." }
+  }
+
+  const session = await auth0.getSession()
+  const adminIdToken = session?.tokenSet?.idToken
+  console.log("[impersonation/actions] admin session (post-refresh):", {
+    adminSub: session?.user?.sub,
+    adminEmail: session?.user?.email,
+    hasIdToken: Boolean(adminIdToken),
+  })
+  if (!adminIdToken) {
+    console.error("[impersonation/actions] completeImpersonation: no ID token on session")
+    return { ok: false, error: "No ID token on current session — sign out and back in." }
+  }
+
+  const adminClientIp = await getAdminClientIp()
+  console.log("[impersonation/actions] admin client IP:", { adminClientIp })
 
   let redirectUrl: string
   try {
@@ -171,7 +232,7 @@ export async function startImpersonation(
     // validation every time). The redeem page picks the token back up from
     // a cookie and reinitiates login from there.
     redirectUrl = `/auth/logout?returnTo=${encodeURIComponent(redeemUrl)}`
-    console.log("[impersonation/actions] startImpersonation succeeded:", {
+    console.log("[impersonation/actions] completeImpersonation succeeded:", {
       targetUserId,
       adminSub: session?.user?.sub,
       redeemUrl,

@@ -1,4 +1,6 @@
 import { redirect } from "next/navigation"
+import Link from "next/link"
+import { ArrowLeft } from "lucide-react"
 import { auth0, getUserWithClaims, isAuth0Configured } from "@/lib/auth0"
 import { userHasImpersonationRole, ROLES_CLAIM_NAMESPACE, IMPERSONATION_ROLE } from "@/lib/admin/impersonation"
 import { ImpersonateSearch } from "@/components/admin/impersonate-search"
@@ -39,6 +41,13 @@ export default async function ImpersonatePage() {
 
   return (
     <div className="container mx-auto px-4 py-8 max-w-2xl">
+      <Link
+        href="/"
+        className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground mb-6"
+      >
+        <ArrowLeft className="h-4 w-4" />
+        Back to site
+      </Link>
       <h1 className="text-2xl font-semibold mb-2">Impersonate a user</h1>
       <p className="text-sm text-muted-foreground mb-6">
         Search for a customer by email, then log in as them to help with support. This is

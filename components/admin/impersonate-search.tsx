@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
@@ -14,26 +14,47 @@ import type { ManagementUserSummary } from "@/lib/auth0-management"
 
 const DEFAULT_POLL_INTERVAL_MS = 5000
 
+type Outcome =
+  | { kind: "denied"; reason: string }
+  | { kind: "timeout" }
+  | { kind: "error"; message: string }
+
 export function ImpersonateSearch() {
   const [email, setEmail] = useState("")
   const [results, setResults] = useState<ManagementUserSummary[]>([])
   const [error, setError] = useState<string | null>(null)
   const [isSearching, setIsSearching] = useState(false)
   // Distinct from a plain "loading" flag so the search results list can
-  // render a specific status per pending target, and so the UI (unlike the
-  // previous version) has something to show while the admin's request sits
-  // waiting on the target user to approve or deny the push on their device —
-  // this can take up to two minutes, not something a disabled button alone
-  // should silently absorb.
+  // render a specific status per pending target — this can take up to two
+  // minutes (a CIBA push to the target user's device), not something a
+  // disabled button alone should silently absorb.
   const [pendingUserId, setPendingUserId] = useState<string | null>(null)
   const [statusText, setStatusText] = useState<string | null>(null)
+  const [intervalSeconds, setIntervalSeconds] = useState<number | null>(null)
+  const [deadline, setDeadline] = useState<number | null>(null)
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(null)
+  const [outcome, setOutcome] = useState<Outcome | null>(null)
   const cancelledRef = useRef(false)
 
   function reset() {
     cancelledRef.current = true
     setPendingUserId(null)
     setStatusText(null)
+    setIntervalSeconds(null)
+    setDeadline(null)
+    setSecondsLeft(null)
   }
+
+  // Live countdown to the CIBA request's actual expiry, ticking once a
+  // second — gives the admin a concrete sense of how long they're waiting on
+  // (up to two minutes for a push), rather than a spinner with no end in sight.
+  useEffect(() => {
+    if (deadline === null) return
+    const tick = () => setSecondsLeft(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)))
+    tick()
+    const id = setInterval(tick, 1000)
+    return () => clearInterval(id)
+  }, [deadline])
 
   async function handleSearch() {
     setError(null)
@@ -54,12 +75,12 @@ export function ImpersonateSearch() {
   async function pollOnce(
     userId: string,
     authReqId: string,
-    deadline: number,
+    pollDeadline: number,
     intervalMs: number,
   ): Promise<void> {
     if (cancelledRef.current) return
     const result = await pollImpersonationApproval(authReqId)
-    console.log("[impersonate] poll response:", { authReqId, result, remainingMs: deadline - Date.now() })
+    console.log("[impersonate] poll response:", { authReqId, result, remainingMs: pollDeadline - Date.now() })
 
     if (result.status === "approved") {
       if (cancelledRef.current) return
@@ -74,35 +95,36 @@ export function ImpersonateSearch() {
         window.location.assign(complete.redirectUrl)
         return
       }
-      setError(complete.error)
+      setOutcome({ kind: "error", message: complete.error })
       reset()
       return
     }
 
     if (result.status === "denied") {
-      setError(`User declined support access: ${result.reason}`)
+      setOutcome({ kind: "denied", reason: result.reason })
       reset()
       return
     }
 
     if (result.status === "error") {
-      setError(result.error)
+      setOutcome({ kind: "error", message: result.error })
       reset()
       return
     }
 
     // status === "pending"
-    if (Date.now() >= deadline) {
+    if (Date.now() >= pollDeadline) {
       console.log("[impersonate] poll deadline reached, giving up:", { authReqId })
-      setError("User did not respond in time — the push request expired.")
+      setOutcome({ kind: "timeout" })
       reset()
       return
     }
-    setTimeout(() => pollOnce(userId, authReqId, deadline, intervalMs), intervalMs)
+    setTimeout(() => pollOnce(userId, authReqId, pollDeadline, intervalMs), intervalMs)
   }
 
   async function handleImpersonate(userId: string) {
     setError(null)
+    setOutcome(null)
     cancelledRef.current = false
     setPendingUserId(userId)
     setStatusText("Sending approval request to user's device…")
@@ -110,15 +132,16 @@ export function ImpersonateSearch() {
     const started = await startImpersonation(userId)
     if (cancelledRef.current) return
     if (!started.ok) {
-      setError(started.error)
+      setOutcome({ kind: "error", message: started.error })
       reset()
       return
     }
 
-    setStatusText("Waiting for user to approve on their device…")
-    const deadline = Date.now() + started.expiresInSeconds * 1000
     const intervalMs = Math.max(started.intervalSeconds * 1000, DEFAULT_POLL_INTERVAL_MS)
-    pollOnce(userId, started.authReqId, deadline, intervalMs)
+    setStatusText("Waiting for user to approve on their device…")
+    setIntervalSeconds(Math.round(intervalMs / 1000))
+    setDeadline(Date.now() + started.expiresInSeconds * 1000)
+    pollOnce(userId, started.authReqId, Date.now() + started.expiresInSeconds * 1000, intervalMs)
   }
 
   return (
@@ -138,6 +161,19 @@ export function ImpersonateSearch() {
         </Button>
       </div>
       {error && <p className="text-sm text-destructive">{error}</p>}
+      {outcome && (
+        <p
+          className={
+            outcome.kind === "denied"
+              ? "text-sm text-amber-600 dark:text-amber-500"
+              : "text-sm text-destructive"
+          }
+        >
+          {outcome.kind === "denied" && `User declined support access: ${outcome.reason}`}
+          {outcome.kind === "timeout" && "User did not respond in time — the push request expired."}
+          {outcome.kind === "error" && outcome.message}
+        </p>
+      )}
       {results.length > 0 && (
         <ul className="space-y-2">
           {results.map((user) => {
@@ -151,10 +187,17 @@ export function ImpersonateSearch() {
                   <p className="font-medium">{user.name || user.email}</p>
                   <p className="text-sm text-muted-foreground">{user.email}</p>
                   {isPending && statusText && (
-                    <p className="flex items-center gap-2 text-sm text-muted-foreground mt-1">
-                      <Spinner className="h-3 w-3" />
-                      {statusText}
-                    </p>
+                    <div className="mt-1 space-y-0.5">
+                      <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                        <Spinner className="h-3 w-3" />
+                        {statusText}
+                      </p>
+                      {secondsLeft !== null && intervalSeconds !== null && (
+                        <p className="text-xs text-muted-foreground">
+                          Checking every {intervalSeconds}s — expires in {secondsLeft}s
+                        </p>
+                      )}
+                    </div>
                   )}
                 </div>
                 {isPending ? (

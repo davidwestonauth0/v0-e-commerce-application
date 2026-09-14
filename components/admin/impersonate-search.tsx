@@ -19,6 +19,23 @@ type Outcome =
   | { kind: "timeout" }
   | { kind: "error"; message: string }
 
+interface LogEntry {
+  time: string
+  label: string
+  tone: "pending" | "success" | "warning" | "error"
+}
+
+function timestamp(): string {
+  return new Date().toLocaleTimeString([], { hour12: false, minute: "2-digit", second: "2-digit" })
+}
+
+const TONE_CLASS: Record<LogEntry["tone"], string> = {
+  pending: "text-muted-foreground",
+  success: "text-emerald-600 dark:text-emerald-500",
+  warning: "text-amber-600 dark:text-amber-500",
+  error: "text-destructive",
+}
+
 export function ImpersonateSearch() {
   const [email, setEmail] = useState("")
   const [results, setResults] = useState<ManagementUserSummary[]>([])
@@ -34,7 +51,18 @@ export function ImpersonateSearch() {
   const [deadline, setDeadline] = useState<number | null>(null)
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
+  // Kept separate from pendingUserId/reset() — the log should stay attached
+  // to whichever user it belongs to and stay visible after polling stops
+  // (approved/denied/timed out/errored), not disappear the instant the
+  // "pending" state clears, so the admin can review the whole sequence of
+  // polls that led to the outcome.
+  const [logUserId, setLogUserId] = useState<string | null>(null)
+  const [pollLog, setPollLog] = useState<LogEntry[]>([])
   const cancelledRef = useRef(false)
+
+  function appendLog(label: string, tone: LogEntry["tone"]) {
+    setPollLog((prev) => [...prev, { time: timestamp(), label, tone }])
+  }
 
   function reset() {
     cancelledRef.current = true
@@ -77,49 +105,57 @@ export function ImpersonateSearch() {
     authReqId: string,
     pollDeadline: number,
     intervalMs: number,
+    attempt: number,
   ): Promise<void> {
     if (cancelledRef.current) return
     const result = await pollImpersonationApproval(authReqId)
     console.log("[impersonate] poll response:", { authReqId, result, remainingMs: pollDeadline - Date.now() })
 
     if (result.status === "approved") {
+      appendLog(`Poll #${attempt}: approved`, "success")
       if (cancelledRef.current) return
       setStatusText("Approved — signing in as this user…")
       const complete = await completeImpersonation(userId)
       console.log("[impersonate] completeImpersonation response:", complete)
       if (cancelledRef.current) return
       if (complete.ok) {
+        appendLog("Session exchange succeeded — redirecting…", "success")
         // Hard navigation, not router.push — this URL bounces through
         // Auth0's own domain (logout, then login/authorize) and needs
         // cookies to actually take effect along the way.
         window.location.assign(complete.redirectUrl)
         return
       }
+      appendLog(`Session exchange failed: ${complete.error}`, "error")
       setOutcome({ kind: "error", message: complete.error })
       reset()
       return
     }
 
     if (result.status === "denied") {
+      appendLog(`Poll #${attempt}: denied — ${result.reason}`, "warning")
       setOutcome({ kind: "denied", reason: result.reason })
       reset()
       return
     }
 
     if (result.status === "error") {
+      appendLog(`Poll #${attempt}: error — ${result.error}`, "error")
       setOutcome({ kind: "error", message: result.error })
       reset()
       return
     }
 
     // status === "pending"
+    appendLog(`Poll #${attempt}: pending`, "pending")
     if (Date.now() >= pollDeadline) {
       console.log("[impersonate] poll deadline reached, giving up:", { authReqId })
+      appendLog("Request expired — no response from user", "error")
       setOutcome({ kind: "timeout" })
       reset()
       return
     }
-    setTimeout(() => pollOnce(userId, authReqId, pollDeadline, intervalMs), intervalMs)
+    setTimeout(() => pollOnce(userId, authReqId, pollDeadline, intervalMs, attempt + 1), intervalMs)
   }
 
   async function handleImpersonate(userId: string) {
@@ -128,10 +164,14 @@ export function ImpersonateSearch() {
     cancelledRef.current = false
     setPendingUserId(userId)
     setStatusText("Sending approval request to user's device…")
+    setLogUserId(userId)
+    setPollLog([])
+    appendLog("Push approval request sent to user's device", "pending")
 
     const started = await startImpersonation(userId)
     if (cancelledRef.current) return
     if (!started.ok) {
+      appendLog(`Failed to start: ${started.error}`, "error")
       setOutcome({ kind: "error", message: started.error })
       reset()
       return
@@ -141,7 +181,7 @@ export function ImpersonateSearch() {
     setStatusText("Waiting for user to approve on their device…")
     setIntervalSeconds(Math.round(intervalMs / 1000))
     setDeadline(Date.now() + started.expiresInSeconds * 1000)
-    pollOnce(userId, started.authReqId, Date.now() + started.expiresInSeconds * 1000, intervalMs)
+    pollOnce(userId, started.authReqId, Date.now() + started.expiresInSeconds * 1000, intervalMs, 1)
   }
 
   return (
@@ -178,41 +218,53 @@ export function ImpersonateSearch() {
         <ul className="space-y-2">
           {results.map((user) => {
             const isPending = pendingUserId === user.user_id
+            const showLog = logUserId === user.user_id && pollLog.length > 0
             return (
               <li
                 key={user.user_id}
-                className="flex items-center justify-between border border-border rounded-lg p-3"
+                className="border border-border rounded-lg p-3"
               >
-                <div>
-                  <p className="font-medium">{user.name || user.email}</p>
-                  <p className="text-sm text-muted-foreground">{user.email}</p>
-                  {isPending && statusText && (
-                    <div className="mt-1 space-y-0.5">
-                      <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                        <Spinner className="h-3 w-3" />
-                        {statusText}
-                      </p>
-                      {secondsLeft !== null && intervalSeconds !== null && (
-                        <p className="text-xs text-muted-foreground">
-                          Checking every {intervalSeconds}s — expires in {secondsLeft}s
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="font-medium">{user.name || user.email}</p>
+                    <p className="text-sm text-muted-foreground">{user.email}</p>
+                    {isPending && statusText && (
+                      <div className="mt-1 space-y-0.5">
+                        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                          <Spinner className="h-3 w-3" />
+                          {statusText}
                         </p>
-                      )}
-                    </div>
+                        {secondsLeft !== null && intervalSeconds !== null && (
+                          <p className="text-xs text-muted-foreground">
+                            Checking every {intervalSeconds}s — expires in {secondsLeft}s
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  {isPending ? (
+                    <Button size="sm" variant="outline" onClick={reset}>
+                      Cancel
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={pendingUserId !== null}
+                      onClick={() => handleImpersonate(user.user_id)}
+                    >
+                      Log in as this user
+                    </Button>
                   )}
                 </div>
-                {isPending ? (
-                  <Button size="sm" variant="outline" onClick={reset}>
-                    Cancel
-                  </Button>
-                ) : (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={pendingUserId !== null}
-                    onClick={() => handleImpersonate(user.user_id)}
-                  >
-                    Log in as this user
-                  </Button>
+                {showLog && (
+                  <ul className="mt-3 border-t border-border pt-2 space-y-1 max-h-40 overflow-y-auto font-mono text-xs">
+                    {pollLog.map((entry, i) => (
+                      <li key={i} className={TONE_CLASS[entry.tone]}>
+                        <span className="text-muted-foreground">{entry.time}</span> {entry.label}
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </li>
             )

@@ -65,6 +65,11 @@ export default async function AccountPage() {
   // the ID token.
   const userWithClaims = (await getUserWithClaims()) ?? session.user
 
+  // Set by custom-token-exchange-impersonation.js's setActor() call — present
+  // only on a delegated Session Delegation session, never on a normal login
+  // (same detection used in app/(store)/layout.tsx for the impersonation banner).
+  const actingAs = userWithClaims?.act as { sub?: string; email?: string } | undefined
+
   // Sensitive-scope step-up: the whole account page requires update:address —
   // its presence in the session's already-granted token is the proof MFA was
   // completed (see auth0-actions/post-login-stepup-address.js). This reads
@@ -77,10 +82,19 @@ export default async function AccountPage() {
   // revoking the grant at Auth0. Redirecting through buildAddressStepUpUrl
   // whenever the scope isn't already cached ensures the check only ever
   // succeeds via a real interactive /authorize transaction.
+  //
+  // Skipped entirely for a delegated/impersonated session: Auth0 rejects any
+  // interactive prompt on one outright ("Prompts are not allowed for an
+  // impersonated session"), so redirecting here would just loop into that
+  // error rather than ever completing step-up. The address form renders
+  // read-only instead (see addressStepUpBlocked below) — /api/account/address
+  // independently re-checks this same scope server-side and will reject the
+  // save regardless, so this is a UX guard, not the security boundary.
   const hasStepUpScope = await sessionHasScope("update:address", ORDERS_AUDIENCE || undefined)
-  if (!hasStepUpScope) {
+  if (!hasStepUpScope && !actingAs) {
     redirect(buildAddressStepUpUrl("/account"))
   }
+  const addressStepUpBlocked = !hasStepUpScope && Boolean(actingAs)
 
   let orders: OrderWithItems[] = []
   let ordersError: string | null = null
@@ -230,7 +244,16 @@ export default async function AccountPage() {
 
           <section>
             <h2 className="text-xl font-semibold mb-4">Delivery address</h2>
-            <AddressForm initial={prefillFromUser(userWithClaims)} />
+            {addressStepUpBlocked ? (
+              <div className="bg-card border border-border rounded-lg p-6">
+                <p className="text-sm text-muted-foreground">
+                  Address changes require a fresh sign-in and can&apos;t be made from a
+                  delegated support session. Sign in directly as this user to update it.
+                </p>
+              </div>
+            ) : (
+              <AddressForm initial={prefillFromUser(userWithClaims)} />
+            )}
           </section>
 
           <SecuritySection methods={authMethods} error={authMethodsError} />

@@ -1,10 +1,16 @@
 "use client"
 
 import Link from "next/link"
-import { ShoppingBag, User, Menu, Search, X, ShieldCheck } from "lucide-react"
+import { ShoppingBag, User, Menu, Search, X, ShieldCheck, LogOut } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Sheet, SheetContent, SheetTrigger, SheetTitle } from "@/components/ui/sheet"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { useCart } from "@/lib/cart-context"
 import { useState } from "react"
 import { useRouter } from "next/navigation"
@@ -136,12 +142,32 @@ export function Header({ user, initialLocale, isImpersonationAdmin }: HeaderProp
 
             {/* Account */}
             {user ? (
-              <Link href="/account">
-                <Button variant="ghost" size="icon">
-                  <User className="h-5 w-5" />
-                  <span className="sr-only">Account</span>
-                </Button>
-              </Link>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon">
+                    <User className="h-5 w-5" />
+                    <span className="sr-only">Account</span>
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem asChild>
+                    <Link href="/account">
+                      <User className="h-4 w-4" />
+                      My Account
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem asChild>
+                    {/* Plain <a> — /auth/logout is handled by Auth0 middleware
+                        which returns a redirect; <Link> would soft-fetch the
+                        RSC payload and the redirect would be swallowed (same
+                        constraint as the /auth/login link below). */}
+                    <a href="/auth/logout">
+                      <LogOut className="h-4 w-4" />
+                      Log out
+                    </a>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             ) : (
               // Plain <a> — /auth/login is handled by Auth0 middleware which
               // returns a redirect; <Link> would soft-fetch the RSC payload

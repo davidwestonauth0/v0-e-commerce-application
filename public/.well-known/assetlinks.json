@@ -1,0 +1,15 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.maison.android",
+      "sha256_cert_fingerprints": [
+        "88:3F:83:95:14:AD:81:B5:0C:EC:C2:0B:46:BF:86:BD:BD:4C:24:99:8E:48:06:A7:0D:EF:4C:00:34:FF:76:64"
+      ]
+    }
+  }
+]

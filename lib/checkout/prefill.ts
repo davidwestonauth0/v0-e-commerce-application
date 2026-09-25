@@ -201,35 +201,12 @@ export function buildScopeUpgradeUrl(returnTo: string = "/checkout"): string {
  * scope — see auth0-actions/post-login-stepup-address.js) rather than the
  * progressive-profiling flow buildScopeUpgradeUrl triggers. No prompt_profile
  * — this is a real interactive re-auth, not a profile-collection step.
- *
- * authorization_details is a diagnostic addition, TEMPORARY — this app has
- * no real "purchase" context on an address-change step-up; it's here only
- * to confirm whether the tenant/Action pipeline echoes/consumes a RAR
- * payload on an interactive /authorize step-up redirect the same way it
- * does on the CIBA path (lib/mcp/ciba.ts's startCibaRequest, and
- * lib/auth0-ai.ts's createOrderHighValueAuthorizer both already send this
- * exact purchase_order shape, just via /bc-authorize form params rather
- * than an /authorize query string). authorization_details is itself a
- * standard RFC 9396 /authorize query parameter — Auth0 passes custom and
- * standard extra params on /auth/login straight through to /authorize
- * unmodified (same mechanism the payment-amount step-up Action already
- * relies on for its own custom `amount` param), so no new plumbing is
- * needed for it to reach the tenant.
  */
 export function buildAddressStepUpUrl(returnTo: string = "/account"): string {
-  const authorizationDetails = JSON.stringify([
-    {
-      type: "purchase_order",
-      amount: { value: 0, currency: "GBP" },
-      items_count: 0,
-      merchant: "MAISON Fashion Store",
-    },
-  ])
   const params = new URLSearchParams({
     scope: `${SESSION_SCOPE} update:address`,
     returnTo,
     correlation_id: crypto.randomUUID(),
-    authorization_details: authorizationDetails,
   })
   return `/auth/login?${params.toString()}`
 }

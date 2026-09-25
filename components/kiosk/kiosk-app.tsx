@@ -54,8 +54,27 @@ type Screen =
 const RETURN_COMPLETE_RESET_MS = 8000
 const POLL_TIMEOUT_MS = 5 * 60 * 1000
 
+// The ID token is already sent to this browser as part of the device-flow
+// completion (same trust boundary as the access token — see the poll route's
+// own comment), so decoding it client-side for a first-name greeting adds no
+// new exposure. `profile` is already part of the scope requested in
+// lib/kiosk-device-flow.ts, so given_name/name are populated.
+function decodeFirstName(idToken: string | undefined): string | null {
+  if (!idToken) return null
+  try {
+    const payloadB64 = idToken.split(".")[1]
+    const normalized = payloadB64.replace(/-/g, "+").replace(/_/g, "/")
+    const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4)
+    const payload = JSON.parse(atob(padded)) as { given_name?: string; name?: string; nickname?: string }
+    return payload.given_name || payload.name || payload.nickname || null
+  } catch {
+    return null
+  }
+}
+
 export function KioskApp() {
   const [screen, setScreen] = useState<Screen>({ name: "idle" })
+  const [customerName, setCustomerName] = useState<string | null>(null)
   // Held in component state only — never localStorage/sessionStorage. This
   // is a shared device; nothing about one customer's session should
   // survive for the next person to walk up and find.
@@ -72,6 +91,7 @@ export function KioskApp() {
   function resetToIdle() {
     stopPolling()
     accessTokenRef.current = null
+    setCustomerName(null)
     setScreen({ name: "idle" })
   }
 
@@ -118,11 +138,12 @@ export function KioskApp() {
         | { status: "pending" | "slow_down" }
         | { status: "expired" }
         | { status: "denied"; reason: string }
-        | { status: "complete"; accessToken: string }
+        | { status: "complete"; accessToken: string; idToken?: string }
 
       if (result.status === "complete") {
         if (cancelledRef.current) return
         accessTokenRef.current = result.accessToken
+        setCustomerName(decodeFirstName(result.idToken))
         await loadOrders()
         return
       }
@@ -195,7 +216,12 @@ export function KioskApp() {
         )}
         {screen.name === "loading-orders" && <CenteredSpinner label="Finding your orders…" />}
         {screen.name === "orders" && (
-          <OrdersScreen orders={screen.orders} onSelectItem={requestReturn} onCancel={resetToIdle} />
+          <OrdersScreen
+            orders={screen.orders}
+            customerName={customerName}
+            onSelectItem={requestReturn}
+            onCancel={resetToIdle}
+          />
         )}
         {screen.name === "confirm-return" && (
           <ConfirmReturnScreen
@@ -273,10 +299,12 @@ function ScanScreen({ url, onCancel }: { url: string; onCancel: () => void }) {
 
 function OrdersScreen({
   orders,
+  customerName,
   onSelectItem,
   onCancel,
 }: {
   orders: OrderView[]
+  customerName: string | null
   onSelectItem: (orders: OrderView[], order: OrderView, item: OrderItemView) => void
   onCancel: () => void
 }) {
@@ -285,7 +313,9 @@ function OrdersScreen({
   return (
     <div className="space-y-4">
       <KioskCard>
-        <h2 className="text-xl font-semibold">Select an item to return</h2>
+        <h2 className="text-xl font-semibold">
+          {customerName ? `Hi ${customerName}, select an item to return` : "Select an item to return"}
+        </h2>
       </KioskCard>
       {items.length === 0 ? (
         <KioskCard>
@@ -312,7 +342,12 @@ function OrdersScreen({
           ))}
         </div>
       )}
-      <Button size="lg" variant="ghost" className="w-full" onClick={onCancel}>
+      {/* variant="ghost" has no default text color of its own (only a hover
+          color) — on this screen's dark page background that left it
+          effectively invisible until hovered. "secondary" gives it a real
+          background/text color at rest while still reading as the lower-
+          emphasis action next to "Return" above. */}
+      <Button size="lg" variant="secondary" className="w-full" onClick={onCancel}>
         Done
       </Button>
     </div>

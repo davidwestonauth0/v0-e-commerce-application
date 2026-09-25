@@ -1,0 +1,374 @@
+"use client"
+
+import { useRef, useState } from "react"
+import { QRCodeSVG } from "qrcode.react"
+import { CheckCircle2, PackageOpen, RotateCcw, Undo2 } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent } from "@/components/ui/card"
+import { Spinner } from "@/components/ui/spinner"
+
+// A mock in-store touchscreen kiosk for returning items. Deliberately built
+// for a device with NO keyboard and NO trust of its own — it never asks for
+// a password or a typed code. Instead it authenticates via the OAuth Device
+// Authorization Grant (RFC 8628): show a QR code, let the customer's own
+// phone confirm it, then poll until that confirmation lands. See
+// README.md's "Returning an item at an in-store kiosk" section for the full
+// walkthrough, and lib/kiosk-device-flow.ts for the server-side half of
+// this exchange.
+//
+// Every screen here always has an explicit way back to `idle` (or gets
+// there automatically) — a kiosk has no browser back button a customer
+// would reach for, and always needs to be ready for the NEXT customer.
+
+interface OrderItemView {
+  id: string
+  product_name: string
+  quantity: number
+  size: string | null
+  color: string | null
+}
+
+interface OrderView {
+  id: string
+  order_number: string
+  status: string
+  created_at: string
+  order_items: OrderItemView[]
+}
+
+type Screen =
+  | { name: "idle" }
+  | { name: "starting" }
+  | {
+      name: "awaiting-scan"
+      verificationUriComplete: string
+      deviceCode: string
+      intervalMs: number
+    }
+  | { name: "loading-orders" }
+  | { name: "orders"; orders: OrderView[] }
+  | { name: "confirm-return"; orders: OrderView[]; order: OrderView; item: OrderItemView }
+  | { name: "return-complete" }
+  | { name: "error"; message: string }
+
+const RETURN_COMPLETE_RESET_MS = 8000
+const POLL_TIMEOUT_MS = 5 * 60 * 1000
+
+export function KioskApp() {
+  const [screen, setScreen] = useState<Screen>({ name: "idle" })
+  // Held in component state only — never localStorage/sessionStorage. This
+  // is a shared device; nothing about one customer's session should
+  // survive for the next person to walk up and find.
+  const accessTokenRef = useRef<string | null>(null)
+  const cancelledRef = useRef(false)
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  function stopPolling() {
+    cancelledRef.current = true
+    if (pollTimerRef.current) clearTimeout(pollTimerRef.current)
+    pollTimerRef.current = null
+  }
+
+  function resetToIdle() {
+    stopPolling()
+    accessTokenRef.current = null
+    setScreen({ name: "idle" })
+  }
+
+  async function startReturn() {
+    setScreen({ name: "starting" })
+    try {
+      const res = await fetch("/api/kiosk/device/start", { method: "POST" })
+      const body = await res.json()
+      if (!res.ok) throw new Error(body.error || "Could not start")
+      const data = body.data as {
+        device_code: string
+        verification_uri_complete: string
+        interval: number
+        expires_in: number
+      }
+      cancelledRef.current = false
+      const intervalMs = Math.max(data.interval, 1) * 1000
+      setScreen({
+        name: "awaiting-scan",
+        verificationUriComplete: data.verification_uri_complete,
+        deviceCode: data.device_code,
+        intervalMs,
+      })
+      pollOnce(data.device_code, intervalMs, Date.now() + POLL_TIMEOUT_MS)
+    } catch (err) {
+      setScreen({
+        name: "error",
+        message: err instanceof Error ? err.message : "Could not start return",
+      })
+    }
+  }
+
+  async function pollOnce(deviceCode: string, intervalMs: number, deadline: number) {
+    if (cancelledRef.current) return
+    try {
+      const res = await fetch("/api/kiosk/device/poll", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ device_code: deviceCode }),
+      })
+      const body = await res.json()
+      if (!res.ok) throw new Error(body.error || "Poll failed")
+      const result = body.data as
+        | { status: "pending" | "slow_down" }
+        | { status: "expired" }
+        | { status: "denied"; reason: string }
+        | { status: "complete"; accessToken: string }
+
+      if (result.status === "complete") {
+        if (cancelledRef.current) return
+        accessTokenRef.current = result.accessToken
+        await loadOrders()
+        return
+      }
+      if (result.status === "expired") {
+        setScreen({ name: "error", message: "That code expired — please start again." })
+        return
+      }
+      if (result.status === "denied") {
+        setScreen({ name: "error", message: result.reason || "Login was declined." })
+        return
+      }
+      // pending or slow_down — back off a little more generously on
+      // slow_down, otherwise keep the server-provided interval.
+      const nextDelay = result.status === "slow_down" ? intervalMs + 2000 : intervalMs
+      if (Date.now() >= deadline) {
+        setScreen({ name: "error", message: "No scan received in time — please start again." })
+        return
+      }
+      pollTimerRef.current = setTimeout(() => pollOnce(deviceCode, nextDelay, deadline), nextDelay)
+    } catch (err) {
+      if (cancelledRef.current) return
+      setScreen({
+        name: "error",
+        message: err instanceof Error ? err.message : "Something went wrong",
+      })
+    }
+  }
+
+  async function loadOrders() {
+    setScreen({ name: "loading-orders" })
+    try {
+      const token = accessTokenRef.current
+      if (!token) throw new Error("Missing access token")
+      // No DPoP proof — the device flow never presents one during
+      // /oauth/token polling (same as the CIBA-issued tokens
+      // lib/api/auth-orders.ts already accepts as plain Bearer).
+      const res = await fetch("/api/orders", {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      const body = await res.json()
+      if (!res.ok) throw new Error(body.error || "Could not load orders")
+      setScreen({ name: "orders", orders: (body.data ?? []) as OrderView[] })
+    } catch (err) {
+      setScreen({
+        name: "error",
+        message: err instanceof Error ? err.message : "Could not load your orders",
+      })
+    }
+  }
+
+  function requestReturn(orders: OrderView[], order: OrderView, item: OrderItemView) {
+    setScreen({ name: "confirm-return", orders, order, item })
+  }
+
+  function confirmReturn() {
+    // Mocked — no order-status mutation, no return record. This journey
+    // ends in a confirmation screen, matching the "mock" scope of this
+    // feature (see README.md §11).
+    setScreen({ name: "return-complete" })
+    setTimeout(resetToIdle, RETURN_COMPLETE_RESET_MS)
+  }
+
+  return (
+    <div className="min-h-screen w-full flex items-center justify-center bg-neutral-950 p-6">
+      <div className="w-full max-w-md">
+        {screen.name === "idle" && <IdleScreen onStart={startReturn} />}
+        {screen.name === "starting" && <CenteredSpinner label="Starting…" />}
+        {screen.name === "awaiting-scan" && (
+          <ScanScreen url={screen.verificationUriComplete} onCancel={resetToIdle} />
+        )}
+        {screen.name === "loading-orders" && <CenteredSpinner label="Finding your orders…" />}
+        {screen.name === "orders" && (
+          <OrdersScreen orders={screen.orders} onSelectItem={requestReturn} onCancel={resetToIdle} />
+        )}
+        {screen.name === "confirm-return" && (
+          <ConfirmReturnScreen
+            item={screen.item}
+            onConfirm={confirmReturn}
+            onCancel={() => setScreen({ name: "orders", orders: screen.orders })}
+          />
+        )}
+        {screen.name === "return-complete" && <ReturnCompleteScreen />}
+        {screen.name === "error" && <ErrorScreen message={screen.message} onRestart={resetToIdle} />}
+      </div>
+    </div>
+  )
+}
+
+function KioskCard({ children }: { children: React.ReactNode }) {
+  return (
+    <Card className="bg-white">
+      <CardContent className="flex flex-col items-center gap-6 py-10 text-center">
+        {children}
+      </CardContent>
+    </Card>
+  )
+}
+
+function IdleScreen({ onStart }: { onStart: () => void }) {
+  return (
+    <KioskCard>
+      <PackageOpen className="size-16 text-neutral-700" />
+      <div>
+        <h1 className="text-2xl font-semibold">Maison Returns</h1>
+        <p className="mt-2 text-muted-foreground">
+          Returning something? We&apos;ll pull up your orders in a moment.
+        </p>
+      </div>
+      <Button size="lg" className="h-16 w-full text-lg" onClick={onStart}>
+        <Undo2 className="size-5" />
+        Return an item
+      </Button>
+    </KioskCard>
+  )
+}
+
+function CenteredSpinner({ label }: { label: string }) {
+  return (
+    <KioskCard>
+      <Spinner className="size-8" />
+      <p className="text-muted-foreground">{label}</p>
+    </KioskCard>
+  )
+}
+
+function ScanScreen({ url, onCancel }: { url: string; onCancel: () => void }) {
+  return (
+    <KioskCard>
+      <div>
+        <h2 className="text-xl font-semibold">Scan to continue</h2>
+        <p className="mt-2 text-muted-foreground">
+          Open your phone&apos;s camera and scan this code to sign in.
+        </p>
+      </div>
+      <div className="rounded-lg border bg-white p-4">
+        <QRCodeSVG value={url} size={220} />
+      </div>
+      <div className="flex items-center gap-2 text-sm text-muted-foreground">
+        <Spinner className="size-4" />
+        Waiting for your phone…
+      </div>
+      <Button size="lg" variant="ghost" onClick={onCancel}>
+        Cancel
+      </Button>
+    </KioskCard>
+  )
+}
+
+function OrdersScreen({
+  orders,
+  onSelectItem,
+  onCancel,
+}: {
+  orders: OrderView[]
+  onSelectItem: (orders: OrderView[], order: OrderView, item: OrderItemView) => void
+  onCancel: () => void
+}) {
+  const items = orders.flatMap((order) => order.order_items.map((item) => ({ order, item })))
+
+  return (
+    <div className="space-y-4">
+      <KioskCard>
+        <h2 className="text-xl font-semibold">Select an item to return</h2>
+      </KioskCard>
+      {items.length === 0 ? (
+        <KioskCard>
+          <p className="text-muted-foreground">No eligible orders were found on your account.</p>
+        </KioskCard>
+      ) : (
+        <div className="space-y-3">
+          {items.map(({ order, item }) => (
+            <Card key={item.id} className="bg-white">
+              <CardContent className="flex items-center justify-between gap-4 py-4">
+                <div className="text-left">
+                  <p className="font-medium">{item.product_name}</p>
+                  <p className="text-sm text-muted-foreground">
+                    Order #{order.order_number}
+                    {item.size ? ` · ${item.size}` : ""}
+                    {item.color ? ` · ${item.color}` : ""}
+                  </p>
+                </div>
+                <Button size="lg" variant="outline" onClick={() => onSelectItem(orders, order, item)}>
+                  Return
+                </Button>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
+      <Button size="lg" variant="ghost" className="w-full" onClick={onCancel}>
+        Done
+      </Button>
+    </div>
+  )
+}
+
+function ConfirmReturnScreen({
+  item,
+  onConfirm,
+  onCancel,
+}: {
+  item: OrderItemView
+  onConfirm: () => void
+  onCancel: () => void
+}) {
+  return (
+    <KioskCard>
+      <h2 className="text-xl font-semibold">Confirm return</h2>
+      <p className="text-muted-foreground">
+        Return <span className="font-medium text-foreground">{item.product_name}</span>?
+      </p>
+      <div className="grid w-full grid-cols-2 gap-3">
+        <Button size="lg" variant="outline" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button size="lg" onClick={onConfirm}>
+          Yes, return it
+        </Button>
+      </div>
+    </KioskCard>
+  )
+}
+
+function ReturnCompleteScreen() {
+  return (
+    <KioskCard>
+      <CheckCircle2 className="size-16 text-green-600" />
+      <div>
+        <h2 className="text-xl font-semibold">Return started</h2>
+        <p className="mt-2 text-muted-foreground">
+          Please place the item in the secure drop box. You&apos;ll get an email once it&apos;s
+          been checked in.
+        </p>
+      </div>
+    </KioskCard>
+  )
+}
+
+function ErrorScreen({ message, onRestart }: { message: string; onRestart: () => void }) {
+  return (
+    <KioskCard>
+      <p className="text-destructive">{message}</p>
+      <Button size="lg" variant="outline" onClick={onRestart}>
+        <RotateCcw className="size-4" />
+        Start over
+      </Button>
+    </KioskCard>
+  )
+}

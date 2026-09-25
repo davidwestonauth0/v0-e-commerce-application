@@ -23,8 +23,10 @@ export const config = {
      * - favicon.ico, sitemap.xml, robots.txt (metadata files)
      * - api/mcp (MCP server has its own auth)
      * - api/products, api/orders (public API)
+     * - api/kiosk (device-flow endpoints — kiosk has no session yet by design)
+     * - kiosk (the kiosk screen itself — no login gate; see app/kiosk/page.tsx)
      * - auth (handled by app/auth/[auth0]/route.ts in Node.js runtime)
      */
-    "/((?!_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt|api/mcp|api/products|api/orders|api/agent|\\.well-known|auth).*)"
+    "/((?!_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt|api/mcp|api/products|api/orders|api/agent|api/kiosk|kiosk|\\.well-known|auth).*)"
   ]
 }

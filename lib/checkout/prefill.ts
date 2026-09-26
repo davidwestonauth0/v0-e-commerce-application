@@ -206,7 +206,10 @@ export function buildAddressStepUpUrl(returnTo: string = "/account"): string {
   const params = new URLSearchParams({
     scope: `${SESSION_SCOPE} update:address`,
     returnTo,
-    correlation_id: crypto.randomUUID(),
+    // Recognized by withCorrelationId in app/auth/[auth0]/route.ts, which
+    // otherwise auto-injects one into every /auth/login request — this
+    // journey should carry no correlation_id at all.
+    skip_correlation_id: "1",
   })
   return `/auth/login?${params.toString()}`
 }

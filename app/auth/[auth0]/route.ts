@@ -6,8 +6,17 @@ import { AGENT_MCP_ACCESS_COOKIE } from "@/lib/agent/mcp-client"
 // Injects a fresh correlation_id into /auth/login requests that don't already
 // carry one, so every Auth0 redirect is traceable in tenant logs via
 // log.references.correlation_id and in Actions via event.transaction.correlation_id.
+//
+// buildAddressStepUpUrl (lib/checkout/prefill.ts) sets skip_correlation_id to
+// opt the address step-up journey out of this entirely — stripped here so it
+// never reaches Auth0 as a stray query param.
 function withCorrelationId(request: NextRequest): NextRequest {
   if (request.nextUrl.pathname !== "/auth/login") return request
+  if (request.nextUrl.searchParams.has("skip_correlation_id")) {
+    const url = request.nextUrl.clone()
+    url.searchParams.delete("skip_correlation_id")
+    return new NextRequest(url, request)
+  }
   if (request.nextUrl.searchParams.has("correlation_id")) return request
   const url = request.nextUrl.clone()
   url.searchParams.set("correlation_id", crypto.randomUUID())

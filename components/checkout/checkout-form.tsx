@@ -6,15 +6,19 @@ import Image from "next/image"
 import Link from "next/link"
 import { startAuthentication } from "@simplewebauthn/browser"
 import type { User } from "@auth0/nextjs-auth0/types"
+import { CalendarIcon, Store, Truck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
+import { Calendar } from "@/components/ui/calendar"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { AddressAutocompleteInput } from "@/components/address-autocomplete-input"
 import { useCart } from "@/lib/cart-context"
 import { toast } from "sonner"
 import { FieldGroup, Field, FieldLabel } from "@/components/ui/field"
 import { formatGBP } from "@/lib/format"
+import { cn } from "@/lib/utils"
 import { submitOrder, submitGuestOrder } from "@/app/(store)/checkout/actions"
 import {
   prefillFromUser,
@@ -47,9 +51,22 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
     country: initial.country,
   })
 
+  const [deliveryMethod, setDeliveryMethod] = useState<"ship" | "collect">("ship")
+  const [collectionDate, setCollectionDate] = useState<Date | undefined>(undefined)
+  const isCollecting = deliveryMethod === "collect"
+
   const vat = subtotal * 0.2
-  const shipping = subtotal >= 100 ? 0 : 4.99
+  const shipping = isCollecting ? 0 : subtotal >= 100 ? 0 : 4.99
   const total = subtotal + vat + shipping
+
+  // Collection needs at least a couple of days' lead time — matches the
+  // kiosk/store fulfillment story, not an instant same-day pickup.
+  const earliestCollectionDate = useMemo(() => {
+    const date = new Date()
+    date.setDate(date.getDate() + 2)
+    date.setHours(0, 0, 0, 0)
+    return date
+  }, [])
 
   const handleChange = (field: string, value: string) => {
     setFormData((prev) => ({ ...prev, [field]: value }))
@@ -144,6 +161,18 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
       return
     }
 
+    if (isCollecting && !collectionDate) {
+      toast.error("Please choose a collection date")
+      return
+    }
+
+    const deliveryFields = isCollecting
+      ? {
+          delivery_method: "collect_in_store" as const,
+          collection_date: collectionDate!.toISOString().slice(0, 10),
+        }
+      : { delivery_method: "ship" as const }
+
     setIsLoading(true)
     try {
       if (!isLoggedIn) {
@@ -175,6 +204,7 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
             postal_code: formData.postal_code,
             country: formData.country,
           },
+          ...deliveryFields,
         })
         if (result.ok) {
           clearCart()
@@ -197,6 +227,7 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
           postal_code: formData.postal_code,
           country: formData.country,
         },
+        ...deliveryFields,
       })
 
       if (result.ok) {
@@ -288,7 +319,79 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
           </div>
 
           <div className="space-y-4">
-            <h2 className="text-lg font-semibold">Shipping Address</h2>
+            <h2 className="text-lg font-semibold">Delivery</h2>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setDeliveryMethod("ship")}
+                className={cn(
+                  "flex flex-col items-center gap-2 rounded-lg border p-4 text-sm transition-colors",
+                  deliveryMethod === "ship"
+                    ? "border-accent bg-accent/10"
+                    : "border-border hover:bg-muted/50",
+                )}
+              >
+                <Truck className="h-5 w-5" />
+                <span className="font-medium">Ship to me</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeliveryMethod("collect")}
+                className={cn(
+                  "flex flex-col items-center gap-2 rounded-lg border p-4 text-sm transition-colors",
+                  deliveryMethod === "collect"
+                    ? "border-accent bg-accent/10"
+                    : "border-border hover:bg-muted/50",
+                )}
+              >
+                <Store className="h-5 w-5" />
+                <span className="font-medium">Collect in store</span>
+              </button>
+            </div>
+            {isCollecting && (
+              <Field>
+                <FieldLabel>Collection date</FieldLabel>
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className={cn(
+                        "w-full justify-start text-left font-normal",
+                        !collectionDate && "text-muted-foreground",
+                      )}
+                    >
+                      <CalendarIcon className="mr-2 h-4 w-4" />
+                      {collectionDate
+                        ? collectionDate.toLocaleDateString("en-GB", {
+                            weekday: "long",
+                            day: "numeric",
+                            month: "long",
+                          })
+                        : "Choose a date"}
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-auto p-0" align="start">
+                    <Calendar
+                      mode="single"
+                      selected={collectionDate}
+                      onSelect={setCollectionDate}
+                      disabled={{ before: earliestCollectionDate }}
+                      autoFocus
+                    />
+                  </PopoverContent>
+                </Popover>
+                <p className="text-xs text-muted-foreground">
+                  We&apos;ll have your order ready to collect from this date.
+                </p>
+              </Field>
+            )}
+          </div>
+
+          <div className="space-y-4">
+            <h2 className="text-lg font-semibold">
+              {isCollecting ? "Billing Address" : "Shipping Address"}
+            </h2>
             <FieldGroup className="grid grid-cols-2 gap-4">
               <Field>
                 <FieldLabel>First Name</FieldLabel>
@@ -438,7 +541,7 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
                 <span>{formatGBP(subtotal)}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-muted-foreground">Shipping</span>
+                <span className="text-muted-foreground">{isCollecting ? "Collection" : "Shipping"}</span>
                 <span>{shipping === 0 ? "FREE" : formatGBP(shipping)}</span>
               </div>
               <div className="flex justify-between">

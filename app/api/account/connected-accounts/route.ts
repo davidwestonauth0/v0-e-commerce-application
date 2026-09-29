@@ -45,9 +45,9 @@ export async function POST(request: NextRequest) {
   const { error } = await requireSession()
   if (error) return error
 
-  let body: { connection?: string }
+  let body: { connection?: string; returnTo?: string }
   try {
-    body = (await request.json()) as { connection?: string }
+    body = (await request.json()) as { connection?: string; returnTo?: string }
   } catch {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 })
   }
@@ -55,6 +55,12 @@ export async function POST(request: NextRequest) {
   if (!body.connection) {
     return NextResponse.json({ error: "connection is required" }, { status: 400 })
   }
+
+  // Only ever a same-origin relative path (e.g. back to the order
+  // confirmation page a caller like that initiated the connect from) —
+  // never follow an absolute/external URL here, since this value is
+  // attacker-reachable via the request body and gets used for a redirect.
+  const returnTo = body.returnTo?.startsWith("/") ? body.returnTo : undefined
 
   // Build the callback URI using the most reliable public origin available.
   // Priority: explicit APP_BASE_URL → VERCEL_URL → x-forwarded-host (reverse
@@ -80,13 +86,17 @@ export async function POST(request: NextRequest) {
     // cookie. The callback route must pass the EXACT same redirectUri to
     // /complete, so we persist it here rather than recomputing.
     const jar = await cookies()
-    jar.set("ca_connect_session", JSON.stringify({ authSession: result.auth_session, state, redirectUri: callbackUri }), {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      maxAge: result.expires_in ?? 600,
-      path: "/",
-    })
+    jar.set(
+      "ca_connect_session",
+      JSON.stringify({ authSession: result.auth_session, state, redirectUri: callbackUri, returnTo }),
+      {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
+        maxAge: result.expires_in ?? 600,
+        path: "/",
+      },
+    )
 
     return NextResponse.json({ connect_uri: buildConnectUrl(result) })
   } catch (err) {

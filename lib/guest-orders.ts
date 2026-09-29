@@ -1,7 +1,8 @@
 import "server-only"
 import { createClient } from "@/lib/supabase/server"
 import { updateUserAddress } from "@/lib/auth0-management"
-import { roundCurrency } from "@/lib/utils"
+import { estimatedDeliveryDate, roundCurrency } from "@/lib/utils"
+import type { Order } from "@/lib/types"
 
 function generateOrderNumber(): string {
   const timestamp = Date.now().toString(36).toUpperCase()
@@ -33,6 +34,8 @@ export interface GuestOrderInput {
     country: string
   }
   guestSessionId?: string
+  delivery_method?: "ship" | "collect_in_store"
+  collection_date?: string
 }
 
 export interface GuestOrderResult {
@@ -75,11 +78,13 @@ export async function createGuestOrder(input: GuestOrderInput): Promise<GuestOrd
     throw new Error(`Failed to create address: ${addressError?.message}`)
   }
 
+  const isCollectInStore = input.delivery_method === "collect_in_store"
+
   const subtotal = roundCurrency(
     input.items.reduce((sum, item) => sum + item.unit_price * item.quantity, 0),
   )
   const tax = roundCurrency(subtotal * 0.2)
-  const shipping_cost = subtotal >= 100 ? 0 : 4.99
+  const shipping_cost = isCollectInStore ? 0 : subtotal >= 100 ? 0 : 4.99
   const total = roundCurrency(subtotal + tax + shipping_cost)
 
   const { data: order, error: orderError } = await supabase
@@ -94,7 +99,9 @@ export async function createGuestOrder(input: GuestOrderInput): Promise<GuestOrd
       total,
       shipping_address_id: address.id,
       billing_address_id: address.id,
-      shipping_method: "standard",
+      shipping_method: isCollectInStore ? "collect_in_store" : "standard",
+      collection_date: isCollectInStore ? input.collection_date : null,
+      estimated_delivery_date: isCollectInStore ? null : estimatedDeliveryDate(),
       payment_status: "paid",
     })
     .select("id, order_number")
@@ -174,4 +181,29 @@ export async function syncGuestProfileToAuth0(guestSid: string, auth0UserId: str
     postcode: address.postal_code,
     country: address.country,
   })
+}
+
+// Looks up a guest order for display purposes only (e.g. the order
+// confirmation page's "what happens next" copy) — scoped by guest_sid
+// (from the httpOnly guest_sid cookie set at checkout), not by anything an
+// attacker could otherwise guess alongside a public order number.
+export async function getGuestOrder(orderNumber: string, guestSid: string): Promise<Order | null> {
+  const supabase = await createClient()
+
+  const { data: customer } = await supabase
+    .from("customers")
+    .select("id")
+    .eq("guest_session_id", guestSid)
+    .eq("is_guest", true)
+    .maybeSingle()
+  if (!customer) return null
+
+  const { data: order } = await supabase
+    .from("orders")
+    .select("*")
+    .eq("order_number", orderNumber)
+    .eq("customer_id", customer.id)
+    .maybeSingle()
+
+  return (order as Order | null) ?? null
 }

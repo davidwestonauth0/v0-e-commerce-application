@@ -7,7 +7,7 @@ import {
   OrdersAuthError,
 } from "@/lib/api/auth-orders"
 import type { CartItem } from "@/lib/types"
-import { roundCurrency } from "@/lib/utils"
+import { estimatedDeliveryDate, roundCurrency } from "@/lib/utils"
 
 function generateOrderNumber(): string {
   const timestamp = Date.now().toString(36).toUpperCase()
@@ -67,7 +67,7 @@ export async function POST(request: Request) {
   }
 
   const body = await request.json()
-  const { items, shipping_address } = body as {
+  const { items, shipping_address, delivery_method, collection_date } = body as {
     items: CartItem[]
     shipping_address: {
       first_name: string
@@ -79,10 +79,20 @@ export async function POST(request: Request) {
       postal_code: string
       country: string
     }
+    delivery_method?: "ship" | "collect_in_store"
+    collection_date?: string
   }
 
   if (!items || items.length === 0) {
     return NextResponse.json({ error: "No items in order" }, { status: 400 })
+  }
+
+  const isCollectInStore = delivery_method === "collect_in_store"
+  if (isCollectInStore && !/^\d{4}-\d{2}-\d{2}$/.test(collection_date ?? "")) {
+    return NextResponse.json(
+      { error: "collection_date must be a YYYY-MM-DD date when delivery_method is collect_in_store" },
+      { status: 400 },
+    )
   }
 
   const supabase = await createClient()
@@ -131,7 +141,7 @@ export async function POST(request: Request) {
 
   const subtotal = roundCurrency(items.reduce((sum, item) => sum + item.unit_price * item.quantity, 0))
   const tax = roundCurrency(subtotal * 0.2)
-  const shipping_cost = subtotal >= 100 ? 0 : 4.99
+  const shipping_cost = isCollectInStore ? 0 : subtotal >= 100 ? 0 : 4.99
   const total = roundCurrency(subtotal + tax + shipping_cost)
 
   const { data: order, error: orderError } = await supabase
@@ -146,7 +156,9 @@ export async function POST(request: Request) {
       total,
       shipping_address_id: address.id,
       billing_address_id: address.id,
-      shipping_method: "standard",
+      shipping_method: isCollectInStore ? "collect_in_store" : "standard",
+      collection_date: isCollectInStore ? collection_date : null,
+      estimated_delivery_date: isCollectInStore ? null : estimatedDeliveryDate(),
       payment_status: "paid",
     })
     .select("*")

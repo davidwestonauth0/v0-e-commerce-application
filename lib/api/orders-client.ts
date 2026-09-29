@@ -28,6 +28,8 @@ export interface CreateOrderInput {
     postal_code: string
     country: string
   }
+  delivery_method?: "ship" | "collect_in_store"
+  collection_date?: string
 }
 
 const APP_BASE_URL =

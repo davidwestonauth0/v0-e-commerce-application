@@ -2,23 +2,27 @@
 
 import { useRef, useState } from "react"
 import { QRCodeSVG } from "qrcode.react"
-import { CheckCircle2, PackageOpen, RotateCcw, Undo2 } from "lucide-react"
+import { CheckCircle2, PackageCheck, PackageOpen, RotateCcw, Undo2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Spinner } from "@/components/ui/spinner"
 
-// A mock in-store touchscreen kiosk for returning items. Deliberately built
-// for a device with NO keyboard and NO trust of its own — it never asks for
-// a password or a typed code. Instead it authenticates via the OAuth Device
-// Authorization Grant (RFC 8628): show a QR code, let the customer's own
-// phone confirm it, then poll until that confirmation lands. See
-// README.md's "Returning an item at an in-store kiosk" section for the full
-// walkthrough, and lib/kiosk-device-flow.ts for the server-side half of
-// this exchange.
+// A mock in-store touchscreen kiosk for returning items or collecting an
+// in-store order. Deliberately built for a device with NO keyboard and NO
+// trust of its own — it never asks for a password or a typed code. Instead
+// it authenticates via the OAuth Device Authorization Grant (RFC 8628):
+// show a QR code, let the customer's own phone confirm it, then poll until
+// that confirmation lands. See README.md's "Returning an item at an
+// in-store kiosk" section for the full walkthrough, and
+// lib/kiosk-device-flow.ts for the server-side half of this exchange —
+// that half, and the /api/kiosk/device/* routes, are fully mode-agnostic;
+// only this file's UI/filtering differs between the two journeys.
 //
 // Every screen here always has an explicit way back to `idle` (or gets
 // there automatically) — a kiosk has no browser back button a customer
 // would reach for, and always needs to be ready for the NEXT customer.
+
+type Mode = "return" | "collect"
 
 interface OrderItemView {
   id: string
@@ -32,26 +36,31 @@ interface OrderView {
   id: string
   order_number: string
   status: string
+  shipping_method: string | null
+  collection_date: string | null
   created_at: string
   order_items: OrderItemView[]
 }
 
 type Screen =
   | { name: "idle" }
-  | { name: "starting" }
+  | { name: "starting"; mode: Mode }
   | {
       name: "awaiting-scan"
+      mode: Mode
       verificationUriComplete: string
       deviceCode: string
       intervalMs: number
     }
-  | { name: "loading-orders" }
-  | { name: "orders"; orders: OrderView[] }
+  | { name: "loading-orders"; mode: Mode }
+  | { name: "orders"; mode: Mode; orders: OrderView[] }
   | { name: "confirm-return"; orders: OrderView[]; order: OrderView; item: OrderItemView }
+  | { name: "confirm-collect"; orders: OrderView[]; order: OrderView }
   | { name: "return-complete" }
+  | { name: "collect-complete" }
   | { name: "error"; message: string }
 
-const RETURN_COMPLETE_RESET_MS = 8000
+const FLOW_COMPLETE_RESET_MS = 8000
 const POLL_TIMEOUT_MS = 5 * 60 * 1000
 
 // The ID token is already sent to this browser as part of the device-flow
@@ -95,8 +104,8 @@ export function KioskApp() {
     setScreen({ name: "idle" })
   }
 
-  async function startReturn() {
-    setScreen({ name: "starting" })
+  async function startFlow(mode: Mode) {
+    setScreen({ name: "starting", mode })
     try {
       const res = await fetch("/api/kiosk/device/start", { method: "POST" })
       const body = await res.json()
@@ -111,20 +120,21 @@ export function KioskApp() {
       const intervalMs = Math.max(data.interval, 1) * 1000
       setScreen({
         name: "awaiting-scan",
+        mode,
         verificationUriComplete: data.verification_uri_complete,
         deviceCode: data.device_code,
         intervalMs,
       })
-      pollOnce(data.device_code, intervalMs, Date.now() + POLL_TIMEOUT_MS)
+      pollOnce(mode, data.device_code, intervalMs, Date.now() + POLL_TIMEOUT_MS)
     } catch (err) {
       setScreen({
         name: "error",
-        message: err instanceof Error ? err.message : "Could not start return",
+        message: err instanceof Error ? err.message : "Could not start",
       })
     }
   }
 
-  async function pollOnce(deviceCode: string, intervalMs: number, deadline: number) {
+  async function pollOnce(mode: Mode, deviceCode: string, intervalMs: number, deadline: number) {
     if (cancelledRef.current) return
     try {
       const res = await fetch("/api/kiosk/device/poll", {
@@ -144,7 +154,7 @@ export function KioskApp() {
         if (cancelledRef.current) return
         accessTokenRef.current = result.accessToken
         setCustomerName(decodeFirstName(result.idToken))
-        await loadOrders()
+        await loadOrders(mode)
         return
       }
       if (result.status === "expired") {
@@ -162,7 +172,7 @@ export function KioskApp() {
         setScreen({ name: "error", message: "No scan received in time — please start again." })
         return
       }
-      pollTimerRef.current = setTimeout(() => pollOnce(deviceCode, nextDelay, deadline), nextDelay)
+      pollTimerRef.current = setTimeout(() => pollOnce(mode, deviceCode, nextDelay, deadline), nextDelay)
     } catch (err) {
       if (cancelledRef.current) return
       setScreen({
@@ -172,8 +182,8 @@ export function KioskApp() {
     }
   }
 
-  async function loadOrders() {
-    setScreen({ name: "loading-orders" })
+  async function loadOrders(mode: Mode) {
+    setScreen({ name: "loading-orders", mode })
     try {
       const token = accessTokenRef.current
       if (!token) throw new Error("Missing access token")
@@ -185,7 +195,7 @@ export function KioskApp() {
       })
       const body = await res.json()
       if (!res.ok) throw new Error(body.error || "Could not load orders")
-      setScreen({ name: "orders", orders: (body.data ?? []) as OrderView[] })
+      setScreen({ name: "orders", mode, orders: (body.data ?? []) as OrderView[] })
     } catch (err) {
       setScreen({
         name: "error",
@@ -198,28 +208,48 @@ export function KioskApp() {
     setScreen({ name: "confirm-return", orders, order, item })
   }
 
+  function requestCollect(orders: OrderView[], order: OrderView) {
+    setScreen({ name: "confirm-collect", orders, order })
+  }
+
   function confirmReturn() {
     // Mocked — no order-status mutation, no return record. This journey
     // ends in a confirmation screen, matching the "mock" scope of this
     // feature (see README.md §11).
     setScreen({ name: "return-complete" })
-    setTimeout(resetToIdle, RETURN_COMPLETE_RESET_MS)
+    setTimeout(resetToIdle, FLOW_COMPLETE_RESET_MS)
+  }
+
+  function confirmCollect() {
+    // Mocked, same as confirmReturn — no order-status mutation.
+    setScreen({ name: "collect-complete" })
+    setTimeout(resetToIdle, FLOW_COMPLETE_RESET_MS)
   }
 
   return (
     <div className="min-h-screen w-full flex items-center justify-center bg-neutral-950 p-6">
       <div className="w-full max-w-md">
-        {screen.name === "idle" && <IdleScreen onStart={startReturn} />}
+        {screen.name === "idle" && (
+          <IdleScreen onStartReturn={() => startFlow("return")} onStartCollect={() => startFlow("collect")} />
+        )}
         {screen.name === "starting" && <CenteredSpinner label="Starting…" />}
         {screen.name === "awaiting-scan" && (
           <ScanScreen url={screen.verificationUriComplete} onCancel={resetToIdle} />
         )}
         {screen.name === "loading-orders" && <CenteredSpinner label="Finding your orders…" />}
-        {screen.name === "orders" && (
-          <OrdersScreen
+        {screen.name === "orders" && screen.mode === "return" && (
+          <ReturnOrdersScreen
             orders={screen.orders}
             customerName={customerName}
             onSelectItem={requestReturn}
+            onCancel={resetToIdle}
+          />
+        )}
+        {screen.name === "orders" && screen.mode === "collect" && (
+          <CollectOrdersScreen
+            orders={screen.orders}
+            customerName={customerName}
+            onSelectOrder={requestCollect}
             onCancel={resetToIdle}
           />
         )}
@@ -227,10 +257,18 @@ export function KioskApp() {
           <ConfirmReturnScreen
             item={screen.item}
             onConfirm={confirmReturn}
-            onCancel={() => setScreen({ name: "orders", orders: screen.orders })}
+            onCancel={() => setScreen({ name: "orders", mode: "return", orders: screen.orders })}
+          />
+        )}
+        {screen.name === "confirm-collect" && (
+          <ConfirmCollectScreen
+            order={screen.order}
+            onConfirm={confirmCollect}
+            onCancel={() => setScreen({ name: "orders", mode: "collect", orders: screen.orders })}
           />
         )}
         {screen.name === "return-complete" && <ReturnCompleteScreen />}
+        {screen.name === "collect-complete" && <CollectCompleteScreen />}
         {screen.name === "error" && <ErrorScreen message={screen.message} onRestart={resetToIdle} />}
       </div>
     </div>
@@ -247,20 +285,32 @@ function KioskCard({ children }: { children: React.ReactNode }) {
   )
 }
 
-function IdleScreen({ onStart }: { onStart: () => void }) {
+function IdleScreen({
+  onStartReturn,
+  onStartCollect,
+}: {
+  onStartReturn: () => void
+  onStartCollect: () => void
+}) {
   return (
     <KioskCard>
       <PackageOpen className="size-16 text-neutral-700" />
       <div>
-        <h1 className="text-2xl font-semibold">Maison Returns</h1>
+        <h1 className="text-2xl font-semibold">Maison In-Store</h1>
         <p className="mt-2 text-muted-foreground">
-          Returning something? We&apos;ll pull up your orders in a moment.
+          Returning or collecting something? We&apos;ll pull up your orders in a moment.
         </p>
       </div>
-      <Button size="lg" className="h-16 w-full text-lg" onClick={onStart}>
-        <Undo2 className="size-5" />
-        Return an item
-      </Button>
+      <div className="flex w-full flex-col gap-3">
+        <Button size="lg" className="h-16 w-full text-lg" onClick={onStartCollect}>
+          <PackageCheck className="size-5" />
+          Collect an order
+        </Button>
+        <Button size="lg" variant="outline" className="h-16 w-full text-lg" onClick={onStartReturn}>
+          <Undo2 className="size-5" />
+          Return an item
+        </Button>
+      </div>
     </KioskCard>
   )
 }
@@ -297,7 +347,7 @@ function ScanScreen({ url, onCancel }: { url: string; onCancel: () => void }) {
   )
 }
 
-function OrdersScreen({
+function ReturnOrdersScreen({
   orders,
   customerName,
   onSelectItem,
@@ -354,6 +404,62 @@ function OrdersScreen({
   )
 }
 
+function CollectOrdersScreen({
+  orders,
+  customerName,
+  onSelectOrder,
+  onCancel,
+}: {
+  orders: OrderView[]
+  customerName: string | null
+  onSelectOrder: (orders: OrderView[], order: OrderView) => void
+  onCancel: () => void
+}) {
+  // Collection is a whole-order action, unlike returns (per line item) —
+  // one row per eligible order, filtered to orders actually placed for
+  // in-store collection.
+  const collectableOrders = orders.filter((order) => order.shipping_method === "collect_in_store")
+
+  return (
+    <div className="space-y-4">
+      <KioskCard>
+        <h2 className="text-xl font-semibold">
+          {customerName ? `Hi ${customerName}, select an order to collect` : "Select an order to collect"}
+        </h2>
+      </KioskCard>
+      {collectableOrders.length === 0 ? (
+        <KioskCard>
+          <p className="text-muted-foreground">
+            No orders on your account are set for in-store collection.
+          </p>
+        </KioskCard>
+      ) : (
+        <div className="space-y-3">
+          {collectableOrders.map((order) => (
+            <Card key={order.id} className="bg-white">
+              <CardContent className="flex items-center justify-between gap-4 py-4">
+                <div className="text-left">
+                  <p className="font-medium">Order #{order.order_number}</p>
+                  <p className="text-sm text-muted-foreground">
+                    {order.order_items.length} item{order.order_items.length === 1 ? "" : "s"}
+                    {order.collection_date ? ` · Ready ${order.collection_date}` : ""}
+                  </p>
+                </div>
+                <Button size="lg" variant="outline" onClick={() => onSelectOrder(orders, order)}>
+                  Collect
+                </Button>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
+      <Button size="lg" variant="secondary" className="w-full" onClick={onCancel}>
+        Done
+      </Button>
+    </div>
+  )
+}
+
 function ConfirmReturnScreen({
   item,
   onConfirm,
@@ -381,6 +487,33 @@ function ConfirmReturnScreen({
   )
 }
 
+function ConfirmCollectScreen({
+  order,
+  onConfirm,
+  onCancel,
+}: {
+  order: OrderView
+  onConfirm: () => void
+  onCancel: () => void
+}) {
+  return (
+    <KioskCard>
+      <h2 className="text-xl font-semibold">Confirm collection</h2>
+      <p className="text-muted-foreground">
+        Collect order <span className="font-medium text-foreground">#{order.order_number}</span>?
+      </p>
+      <div className="grid w-full grid-cols-2 gap-3">
+        <Button size="lg" variant="outline" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button size="lg" onClick={onConfirm}>
+          Yes, collect it
+        </Button>
+      </div>
+    </KioskCard>
+  )
+}
+
 function ReturnCompleteScreen() {
   return (
     <KioskCard>
@@ -390,6 +523,20 @@ function ReturnCompleteScreen() {
         <p className="mt-2 text-muted-foreground">
           Please place the item in the secure drop box. You&apos;ll get an email once it&apos;s
           been checked in.
+        </p>
+      </div>
+    </KioskCard>
+  )
+}
+
+function CollectCompleteScreen() {
+  return (
+    <KioskCard>
+      <CheckCircle2 className="size-16 text-green-600" />
+      <div>
+        <h2 className="text-xl font-semibold">You&apos;re all set</h2>
+        <p className="mt-2 text-muted-foreground">
+          Please show this confirmation to a member of staff to collect your order.
         </p>
       </div>
     </KioskCard>

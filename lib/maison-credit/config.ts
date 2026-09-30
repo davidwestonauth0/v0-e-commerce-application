@@ -41,7 +41,11 @@ export function getMaisonCreditConfig(): MaisonCreditConfig | null {
     clientId,
     clientSecret,
     scope: "openid offline_access",
-    audience: process.env.ORDERS_AUDIENCE || process.env.AUTH0_AUDIENCE || null,
+    // The credit facility's own resource server — not ORDERS_AUDIENCE.
+    // Veridian's equivalent config (lib/maison-credit/config.ts there)
+    // points at this same audience via MAISON_AUDIENCE; here Maison is
+    // just also the retailer, so the audience doesn't change.
+    audience: process.env.CREDIT_AUDIENCE || null,
     redirectUri: `${trimSlash(appBaseUrl)}/api/maison-credit/callback`,
     parEndpoint: `${issuer}/oauth/par`,
     authorizationEndpoint: `${issuer}/authorize`,

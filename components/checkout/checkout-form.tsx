@@ -14,6 +14,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Calendar } from "@/components/ui/calendar"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { AddressAutocompleteInput } from "@/components/address-autocomplete-input"
+import { BuyWithMaisonCreditButton } from "@/components/checkout/buy-with-maison-credit-button"
 import { useCart } from "@/lib/cart-context"
 import { toast } from "sonner"
 import { FieldGroup, Field, FieldLabel } from "@/components/ui/field"
@@ -494,6 +495,48 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
                 Sign in to your account
               </a>
             </Button>
+          )}
+
+          {isLoggedIn && (
+            <>
+              <div className="relative my-2">
+                <Separator />
+                <span className="absolute left-1/2 -translate-x-1/2 -top-2.5 bg-background px-3 text-xs uppercase tracking-wide text-muted-foreground">
+                  or
+                </span>
+              </div>
+
+              <BuyWithMaisonCreditButton
+                className="w-full"
+                disabled={isLoading}
+                label={`Pay with Maison Credit — ${formatGBP(total)}`}
+                getInput={() => {
+                  if (
+                    !formData.first_name ||
+                    !formData.last_name ||
+                    !formData.address_line1 ||
+                    !formData.city ||
+                    !formData.postal_code
+                  ) {
+                    toast.error("Please fill in your shipping address before paying with Maison Credit")
+                    return null
+                  }
+                  return {
+                    items,
+                    shipping_address: {
+                      first_name: formData.first_name,
+                      last_name: formData.last_name,
+                      address_line1: formData.address_line1,
+                      address_line2: formData.address_line2,
+                      city: formData.city,
+                      state: formData.state,
+                      postal_code: formData.postal_code,
+                      country: formData.country,
+                    },
+                  }
+                }}
+              />
+            </>
           )}
         </form>
 

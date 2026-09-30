@@ -4,13 +4,14 @@ import { CheckCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { GuestPasskeyPromotion } from "@/components/checkout/guest-passkey-promotion"
 import { CalendarReminderButton } from "@/components/checkout/calendar-reminder-button"
+import { ClearCartOnMount } from "./clear-cart-on-mount"
 import { auth0 } from "@/lib/auth0"
 import { createClient } from "@/lib/supabase/server"
 import { getGuestOrder } from "@/lib/guest-orders"
 import type { Order } from "@/lib/types"
 
 interface OrderConfirmationProps {
-  searchParams: Promise<{ order?: string; guest?: string; email?: string }>
+  searchParams: Promise<{ order?: string; guest?: string; email?: string; paid_with?: string }>
 }
 
 function decodeBase64Url(encoded: string): string {
@@ -59,6 +60,7 @@ export default async function OrderConfirmationPage({ searchParams }: OrderConfi
   const orderNumber = params.order || "N/A"
   const isGuest = params.guest === "1"
   const email = params.email ? decodeBase64Url(params.email) : ""
+  const paidWithMaison = params.paid_with === "maison"
 
   let order: Order | null = null
   if (orderNumber !== "N/A") {
@@ -77,6 +79,7 @@ export default async function OrderConfirmationPage({ searchParams }: OrderConfi
 
   return (
     <div className="container mx-auto px-4 py-16 max-w-xl text-center">
+      {paidWithMaison && <ClearCartOnMount />}
       <div className="flex justify-center mb-6">
         <CheckCircle className="h-16 w-16 text-green-600" />
       </div>

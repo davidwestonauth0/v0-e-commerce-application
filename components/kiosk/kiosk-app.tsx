@@ -49,6 +49,7 @@ type Screen =
       name: "awaiting-scan"
       mode: Mode
       verificationUriComplete: string
+      userCode: string
       deviceCode: string
       intervalMs: number
     }
@@ -112,6 +113,7 @@ export function KioskApp() {
       if (!res.ok) throw new Error(body.error || "Could not start")
       const data = body.data as {
         device_code: string
+        user_code: string
         verification_uri_complete: string
         interval: number
         expires_in: number
@@ -122,6 +124,7 @@ export function KioskApp() {
         name: "awaiting-scan",
         mode,
         verificationUriComplete: data.verification_uri_complete,
+        userCode: data.user_code,
         deviceCode: data.device_code,
         intervalMs,
       })
@@ -234,7 +237,11 @@ export function KioskApp() {
         )}
         {screen.name === "starting" && <CenteredSpinner label="Starting…" />}
         {screen.name === "awaiting-scan" && (
-          <ScanScreen url={screen.verificationUriComplete} onCancel={resetToIdle} />
+          <ScanScreen
+            url={screen.verificationUriComplete}
+            userCode={screen.userCode}
+            onCancel={resetToIdle}
+          />
         )}
         {screen.name === "loading-orders" && <CenteredSpinner label="Finding your orders…" />}
         {screen.name === "orders" && screen.mode === "return" && (
@@ -324,7 +331,15 @@ function CenteredSpinner({ label }: { label: string }) {
   )
 }
 
-function ScanScreen({ url, onCancel }: { url: string; onCancel: () => void }) {
+function ScanScreen({
+  url,
+  userCode,
+  onCancel,
+}: {
+  url: string
+  userCode: string
+  onCancel: () => void
+}) {
   return (
     <KioskCard>
       <div>
@@ -335,6 +350,10 @@ function ScanScreen({ url, onCancel }: { url: string; onCancel: () => void }) {
       </div>
       <div className="rounded-lg border bg-white p-4">
         <QRCodeSVG value={url} size={220} />
+      </div>
+      <div>
+        <p className="text-sm text-muted-foreground">Can&apos;t scan? Enter this code instead:</p>
+        <p className="mt-1 font-mono text-2xl font-semibold tracking-widest">{userCode}</p>
       </div>
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
         <Spinner className="size-4" />

@@ -39,6 +39,23 @@ function getAudience(): string {
   return process.env.ORDERS_AUDIENCE || ""
 }
 
+// Fired whenever the stored session/access token changes (created, renewed,
+// or cleared) — storage events don't fire within the same tab that made the
+// write, so callers that want to react live (e.g. GuestSessionDebug) need
+// this instead of polling localStorage.
+const ANON_SESSION_CHANGE_EVENT = "maison:anon-session-change"
+
+function notifyAnonymousSessionChange(): void {
+  if (typeof window === "undefined") return
+  window.dispatchEvent(new Event(ANON_SESSION_CHANGE_EVENT))
+}
+
+export function onAnonymousSessionChange(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => {}
+  window.addEventListener(ANON_SESSION_CHANGE_EVENT, callback)
+  return () => window.removeEventListener(ANON_SESSION_CHANGE_EVENT, callback)
+}
+
 export function getStoredAnonymousSessionToken(): string | null {
   if (typeof window === "undefined") return null
   return window.localStorage.getItem(ANON_SESSION_STORAGE_KEY)
@@ -48,6 +65,7 @@ export function clearAnonymousSessionToken(): void {
   if (typeof window === "undefined") return
   window.localStorage.removeItem(ANON_SESSION_STORAGE_KEY)
   window.localStorage.removeItem(ANON_ACCESS_TOKEN_STORAGE_KEY)
+  notifyAnonymousSessionChange()
 }
 
 // The orders-scoped access token for the current anonymous session, if any
@@ -124,6 +142,7 @@ async function doSyncAnonymousSession(metadata?: Record<string, string>): Promis
     if (data.access_token) {
       window.localStorage.setItem(ANON_ACCESS_TOKEN_STORAGE_KEY, data.access_token)
     }
+    notifyAnonymousSessionChange()
   } catch {
     // Best-effort — personalization metadata, not required for the cart to work.
   }

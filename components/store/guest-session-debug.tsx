@@ -1,0 +1,114 @@
+"use client"
+
+import { useEffect, useState } from "react"
+import { decodeJwt } from "jose"
+import {
+  getStoredAnonymousSessionToken,
+  getStoredAnonymousAccessToken,
+  onAnonymousSessionChange,
+} from "@/lib/anon-session-client"
+
+// Visible-when-present widget for watching the Anonymous Sessions flow
+// (lib/anon-session-client.ts) actually happen — session_token creation/
+// renewal, the derived guest id, and the orders-scoped access token — without
+// digging through localStorage/Network tab by hand. Decodes client-side only;
+// both tokens are already in this browser's own localStorage, so this adds
+// no new exposure (same reasoning as kiosk-app.tsx's decodeFirstName).
+//
+// Hidden entirely unless NEXT_PUBLIC_SHOW_DEBUG_WIDGETS is unset or "true" —
+// set to "false" for a clean demo/screenshot without removing the component.
+const SHOW_DEBUG_WIDGETS = process.env.NEXT_PUBLIC_SHOW_DEBUG_WIDGETS !== "false"
+
+interface GuestSessionSnapshot {
+  sessionToken: string | null
+  accessToken: string | null
+  guestId: string | null
+  accessTokenExpiresAt: number | null
+}
+
+function readSnapshot(): GuestSessionSnapshot {
+  const sessionToken = getStoredAnonymousSessionToken()
+  const accessToken = getStoredAnonymousAccessToken()
+
+  let guestId: string | null = null
+  let accessTokenExpiresAt: number | null = null
+  // Only the access_token is a JWT (session_token is Auth0's own opaque
+  // continuation token) — decode it for sub (the guest's own identifier)
+  // and exp, best-effort.
+  if (accessToken) {
+    try {
+      const claims = decodeJwt(accessToken) as { sub?: string; exp?: number }
+      guestId = claims.sub ?? null
+      accessTokenExpiresAt = claims.exp ?? null
+    } catch {
+      // Not decodable — leave fields null rather than throwing.
+    }
+  }
+
+  return { sessionToken, accessToken, guestId, accessTokenExpiresAt }
+}
+
+function truncate(value: string, length = 24): string {
+  return value.length > length ? `${value.slice(0, length)}…` : value
+}
+
+export function GuestSessionDebug({ isAuthenticated }: { isAuthenticated: boolean }) {
+  const [open, setOpen] = useState(false)
+  const [snapshot, setSnapshot] = useState<GuestSessionSnapshot | null>(null)
+
+  useEffect(() => {
+    setSnapshot(readSnapshot())
+    return onAnonymousSessionChange(() => setSnapshot(readSnapshot()))
+  }, [])
+
+  if (!SHOW_DEBUG_WIDGETS) return null
+  // A guest session is only relevant pre-login — once signed in, it's been
+  // (or is about to be) torn down by AnonymousSessionCleanup.
+  if (isAuthenticated) return null
+  if (!snapshot?.sessionToken) return null
+
+  return (
+    <div className="fixed bottom-6 left-6 z-50 font-mono text-xs">
+      {open ? (
+        <div className="w-80 rounded-lg border border-amber-300 bg-amber-50 p-3 shadow-lg text-amber-950">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="font-semibold">Guest session (debug)</span>
+            <button type="button" onClick={() => setOpen(false)} className="text-amber-700 hover:text-amber-950">
+              ✕
+            </button>
+          </div>
+          <dl className="space-y-1.5">
+            <div>
+              <dt className="text-amber-700">guest id (sub)</dt>
+              <dd className="break-all">{snapshot.guestId ?? "(no access token yet)"}</dd>
+            </div>
+            <div>
+              <dt className="text-amber-700">session_token</dt>
+              <dd className="break-all">{truncate(snapshot.sessionToken, 48)}</dd>
+            </div>
+            <div>
+              <dt className="text-amber-700">access_token</dt>
+              <dd className="break-all">
+                {snapshot.accessToken ? truncate(snapshot.accessToken, 48) : "(none)"}
+              </dd>
+            </div>
+            {snapshot.accessTokenExpiresAt && (
+              <div>
+                <dt className="text-amber-700">access_token expires</dt>
+                <dd>{new Date(snapshot.accessTokenExpiresAt * 1000).toLocaleTimeString()}</dd>
+              </div>
+            )}
+          </dl>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="rounded-full border border-amber-300 bg-amber-50 px-3 py-1.5 text-amber-950 shadow-lg hover:bg-amber-100"
+        >
+          🕵️ guest session
+        </button>
+      )}
+    </div>
+  )
+}

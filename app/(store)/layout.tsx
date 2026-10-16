@@ -7,6 +7,7 @@ import { CartProvider } from "@/lib/cart-context"
 import { AgentDialog } from "@/components/agent/AgentDialog"
 import { SessionRefresher } from "@/components/store/session-refresher"
 import { AnonymousSessionCleanup } from "@/components/store/anonymous-session-cleanup"
+import { GuestSessionDebug } from "@/components/store/guest-session-debug"
 import { ImpersonationBanner } from "@/components/admin/impersonation-banner"
 import { LOCALE_COOKIE, isSupportedLocale, resolveLocaleFromAcceptLanguage } from "@/lib/i18n"
 
@@ -30,6 +31,7 @@ export default async function StoreLayout({
     <CartProvider>
       <SessionRefresher />
       <AnonymousSessionCleanup isAuthenticated={Boolean(user)} />
+      <GuestSessionDebug isAuthenticated={Boolean(user)} />
       <div className="flex min-h-screen flex-col">
         {actingAs && (
           <ImpersonationBanner

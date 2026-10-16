@@ -5,6 +5,7 @@ import { decodeJwt } from "jose"
 import {
   getStoredAnonymousSessionToken,
   getStoredAnonymousAccessToken,
+  getStoredAnonymousSessionMetadata,
   onAnonymousSessionChange,
 } from "@/lib/anon-session-client"
 
@@ -24,17 +25,33 @@ interface GuestSessionSnapshot {
   accessToken: string | null
   guestId: string | null
   accessTokenExpiresAt: number | null
+  metadata: Record<string, string> | null
+}
+
+// Auth0's /anonymous/token session_token isn't documented as a JWT (it's
+// described as an opaque continuation token) — guard the decode rather than
+// assume, so a format change here just hides the jwt.io link instead of
+// throwing.
+function isJwt(value: string): boolean {
+  try {
+    decodeJwt(value)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function jwtIoUrl(token: string): string {
+  return `https://jwt.io/?token=${encodeURIComponent(token)}`
 }
 
 function readSnapshot(): GuestSessionSnapshot {
   const sessionToken = getStoredAnonymousSessionToken()
   const accessToken = getStoredAnonymousAccessToken()
+  const metadata = getStoredAnonymousSessionMetadata()
 
   let guestId: string | null = null
   let accessTokenExpiresAt: number | null = null
-  // Only the access_token is a JWT (session_token is Auth0's own opaque
-  // continuation token) — decode it for sub (the guest's own identifier)
-  // and exp, best-effort.
   if (accessToken) {
     try {
       const claims = decodeJwt(accessToken) as { sub?: string; exp?: number }
@@ -45,7 +62,7 @@ function readSnapshot(): GuestSessionSnapshot {
     }
   }
 
-  return { sessionToken, accessToken, guestId, accessTokenExpiresAt }
+  return { sessionToken, accessToken, guestId, accessTokenExpiresAt, metadata }
 }
 
 function truncate(value: string, length = 24): string {
@@ -84,18 +101,56 @@ export function GuestSessionDebug({ isAuthenticated }: { isAuthenticated: boolea
             </div>
             <div>
               <dt className="text-amber-700">session_token</dt>
-              <dd className="break-all">{truncate(snapshot.sessionToken, 48)}</dd>
+              <dd className="break-all">
+                {truncate(snapshot.sessionToken, 48)}
+                {isJwt(snapshot.sessionToken) && (
+                  <a
+                    href={jwtIoUrl(snapshot.sessionToken)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="ml-2 underline hover:text-amber-700"
+                  >
+                    jwt.io ↗
+                  </a>
+                )}
+              </dd>
             </div>
             <div>
               <dt className="text-amber-700">access_token</dt>
               <dd className="break-all">
-                {snapshot.accessToken ? truncate(snapshot.accessToken, 48) : "(none)"}
+                {snapshot.accessToken ? (
+                  <>
+                    {truncate(snapshot.accessToken, 48)}
+                    {isJwt(snapshot.accessToken) && (
+                      <a
+                        href={jwtIoUrl(snapshot.accessToken)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="ml-2 underline hover:text-amber-700"
+                      >
+                        jwt.io ↗
+                      </a>
+                    )}
+                  </>
+                ) : (
+                  "(none)"
+                )}
               </dd>
             </div>
             {snapshot.accessTokenExpiresAt && (
               <div>
                 <dt className="text-amber-700">access_token expires</dt>
                 <dd>{new Date(snapshot.accessTokenExpiresAt * 1000).toLocaleTimeString()}</dd>
+              </div>
+            )}
+            {snapshot.metadata && (
+              <div>
+                <dt className="text-amber-700">metadata sent (at creation)</dt>
+                <dd>
+                  <pre className="mt-1 overflow-x-auto rounded bg-amber-950 p-2 text-amber-50">
+                    {JSON.stringify(snapshot.metadata, null, 2)}
+                  </pre>
+                </dd>
               </div>
             )}
           </dl>

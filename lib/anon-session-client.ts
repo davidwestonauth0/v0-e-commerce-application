@@ -17,6 +17,10 @@
 
 const ANON_SESSION_STORAGE_KEY = "auth0_anon_session_token"
 const ANON_ACCESS_TOKEN_STORAGE_KEY = "auth0_anon_access_token"
+// The metadata actually sent on the create call — kept purely for debug
+// visibility (GuestSessionDebug). Metadata can only be set at creation (see
+// doSyncAnonymousSession below), so this is never updated on a renewal.
+const ANON_SESSION_METADATA_STORAGE_KEY = "auth0_anon_session_metadata"
 
 // Requests an access token scoped for the orders API, mirroring the audience
 // and (read-only subset of the) scope lib/auth0.ts uses for authenticated
@@ -65,7 +69,21 @@ export function clearAnonymousSessionToken(): void {
   if (typeof window === "undefined") return
   window.localStorage.removeItem(ANON_SESSION_STORAGE_KEY)
   window.localStorage.removeItem(ANON_ACCESS_TOKEN_STORAGE_KEY)
+  window.localStorage.removeItem(ANON_SESSION_METADATA_STORAGE_KEY)
   notifyAnonymousSessionChange()
+}
+
+// Debug-only: the metadata object sent on the create call, if any — see
+// ANON_SESSION_METADATA_STORAGE_KEY.
+export function getStoredAnonymousSessionMetadata(): Record<string, string> | null {
+  if (typeof window === "undefined") return null
+  const raw = window.localStorage.getItem(ANON_SESSION_METADATA_STORAGE_KEY)
+  if (!raw) return null
+  try {
+    return JSON.parse(raw) as Record<string, string>
+  } catch {
+    return null
+  }
 }
 
 // The orders-scoped access token for the current anonymous session, if any
@@ -141,6 +159,11 @@ async function doSyncAnonymousSession(metadata?: Record<string, string>): Promis
     }
     if (data.access_token) {
       window.localStorage.setItem(ANON_ACCESS_TOKEN_STORAGE_KEY, data.access_token)
+    }
+    // Record what was actually sent on a successful create — this is the
+    // only call shape that ever carries metadata (debug display only).
+    if (!existingToken && metadata) {
+      window.localStorage.setItem(ANON_SESSION_METADATA_STORAGE_KEY, JSON.stringify(metadata))
     }
     notifyAnonymousSessionChange()
   } catch {

@@ -6,6 +6,8 @@ import {
   getStoredAnonymousSessionToken,
   getStoredAnonymousAccessToken,
   getStoredAnonymousSessionMetadata,
+  getLastAnonymousSessionError,
+  endAnonymousSession,
   onAnonymousSessionChange,
 } from "@/lib/anon-session-client"
 
@@ -26,6 +28,7 @@ interface GuestSessionSnapshot {
   guestId: string | null
   accessTokenExpiresAt: number | null
   metadata: Record<string, string> | null
+  lastError: { status: number; body: unknown } | null
 }
 
 // Auth0's /anonymous/token session_token isn't documented as a JWT (it's
@@ -62,7 +65,7 @@ function readSnapshot(): GuestSessionSnapshot {
     }
   }
 
-  return { sessionToken, accessToken, guestId, accessTokenExpiresAt, metadata }
+  return { sessionToken, accessToken, guestId, accessTokenExpiresAt, metadata, lastError: getLastAnonymousSessionError() }
 }
 
 function truncate(value: string, length = 24): string {
@@ -82,7 +85,10 @@ export function GuestSessionDebug({ isAuthenticated }: { isAuthenticated: boolea
   // A guest session is only relevant pre-login — once signed in, it's been
   // (or is about to be) torn down by AnonymousSessionCleanup.
   if (isAuthenticated) return null
-  if (!snapshot?.sessionToken) return null
+  // Still show the widget on a failed CREATE call (no session_token yet,
+  // but a real error to surface) — only hide when there's genuinely
+  // nothing to say.
+  if (!snapshot?.sessionToken && !snapshot?.lastError) return null
 
   return (
     <div className="fixed bottom-6 left-6 z-50 font-mono text-xs">
@@ -99,22 +105,24 @@ export function GuestSessionDebug({ isAuthenticated }: { isAuthenticated: boolea
               <dt className="text-amber-700">guest id (sub)</dt>
               <dd className="break-all">{snapshot.guestId ?? "(no access token yet)"}</dd>
             </div>
-            <div>
-              <dt className="text-amber-700">session_token</dt>
-              <dd className="break-all">
-                {truncate(snapshot.sessionToken, 48)}
-                {isJwt(snapshot.sessionToken) && (
-                  <a
-                    href={jwtIoUrl(snapshot.sessionToken)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="ml-2 underline hover:text-amber-700"
-                  >
-                    jwt.io ↗
-                  </a>
-                )}
-              </dd>
-            </div>
+            {snapshot.sessionToken && (
+              <div>
+                <dt className="text-amber-700">session_token</dt>
+                <dd className="break-all">
+                  {truncate(snapshot.sessionToken, 48)}
+                  {isJwt(snapshot.sessionToken) && (
+                    <a
+                      href={jwtIoUrl(snapshot.sessionToken)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="ml-2 underline hover:text-amber-700"
+                    >
+                      jwt.io ↗
+                    </a>
+                  )}
+                </dd>
+              </div>
+            )}
             <div>
               <dt className="text-amber-700">access_token</dt>
               <dd className="break-all">
@@ -153,7 +161,31 @@ export function GuestSessionDebug({ isAuthenticated }: { isAuthenticated: boolea
                 </dd>
               </div>
             )}
+            {snapshot.lastError && (
+              <div>
+                <dt className="text-red-700">last /anonymous/token error</dt>
+                <dd>
+                  <pre className="mt-1 overflow-x-auto rounded bg-red-950 p-2 text-red-50">
+                    {JSON.stringify(
+                      { status: snapshot.lastError.status, response: snapshot.lastError.body },
+                      null,
+                      2,
+                    )}
+                  </pre>
+                </dd>
+              </div>
+            )}
           </dl>
+          <button
+            type="button"
+            onClick={async () => {
+              await endAnonymousSession()
+              setSnapshot(readSnapshot())
+            }}
+            className="mt-3 w-full rounded-md border border-amber-400 bg-amber-100 px-2 py-1 text-amber-950 hover:bg-amber-200"
+          >
+            Clear guest session
+          </button>
         </div>
       ) : (
         <button
@@ -161,7 +193,7 @@ export function GuestSessionDebug({ isAuthenticated }: { isAuthenticated: boolea
           onClick={() => setOpen(true)}
           className="rounded-full border border-amber-300 bg-amber-50 px-3 py-1.5 text-amber-950 shadow-lg hover:bg-amber-100"
         >
-          🕵️ guest session
+          {snapshot?.lastError ? "⚠️ guest session" : "🕵️ guest session"}
         </button>
       )}
     </div>

@@ -60,6 +60,15 @@ export function onAnonymousSessionChange(callback: () => void): () => void {
   return () => window.removeEventListener(ANON_SESSION_CHANGE_EVENT, callback)
 }
 
+// Debug-only: the most recent /anonymous/token failure, so GuestSessionDebug
+// can surface *why* a 400 happened without opening devtools. Module-level,
+// not persisted — only relevant for the current page load.
+let lastAnonymousSessionError: { status: number; body: unknown } | null = null
+
+export function getLastAnonymousSessionError(): { status: number; body: unknown } | null {
+  return lastAnonymousSessionError
+}
+
 export function getStoredAnonymousSessionToken(): string | null {
   if (typeof window === "undefined") return null
   return window.localStorage.getItem(ANON_SESSION_STORAGE_KEY)
@@ -117,25 +126,27 @@ export function syncAnonymousSession(metadata?: Record<string, string>): Promise
 // Metadata can only be set at session CREATION — confirmed live it cannot be
 // updated on an existing session ("metadata cannot be provided when
 // session_token is present" isn't a body-shape quirk, it's the actual rule).
-// So: no existing session_token → this is a fresh session, send metadata; an
-// existing session_token → this is a renewal, send the token and never
-// metadata. The cookie is fine to send either way (credentials: "include").
+// Audience/scope are creation-only too, by the same logic (confirmed live:
+// a renewal body carrying them 400s) — they're baked into the session at
+// creation and implicitly reused on every renewal, so a renewal call sends
+// nothing but client_id + session_token. So: no existing session_token →
+// fresh session, send audience/scope/metadata; existing session_token →
+// renewal, send ONLY the token. The cookie is fine to send either way
+// (credentials: "include").
 async function doSyncAnonymousSession(metadata?: Record<string, string>): Promise<void> {
   const domain = getDomain()
   const clientId = getClientId()
   if (!domain || !clientId) return
 
-  const body: Record<string, unknown> = {
-    client_id: clientId,
-    audience: getAudience() || undefined,
-    scope: ANON_SESSION_SCOPE,
-  }
   const existingToken = getStoredAnonymousSessionToken()
-  if (existingToken) {
-    body.session_token = existingToken
-  } else if (metadata) {
-    body.metadata = metadata
-  }
+  const body: Record<string, unknown> = existingToken
+    ? { client_id: clientId, session_token: existingToken }
+    : {
+        client_id: clientId,
+        audience: getAudience() || undefined,
+        scope: ANON_SESSION_SCOPE,
+        ...(metadata ? { metadata } : {}),
+      }
 
   try {
     // Only send Auth0's own-domain cookie on a renewal (we already have a
@@ -152,7 +163,12 @@ async function doSyncAnonymousSession(metadata?: Record<string, string>): Promis
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     })
-    if (!res.ok) return
+    if (!res.ok) {
+      lastAnonymousSessionError = { status: res.status, body: await res.json().catch(() => null) }
+      notifyAnonymousSessionChange()
+      return
+    }
+    lastAnonymousSessionError = null
     const data = (await res.json()) as { session_token?: string; access_token?: string }
     if (data.session_token) {
       window.localStorage.setItem(ANON_SESSION_STORAGE_KEY, data.session_token)
@@ -166,9 +182,36 @@ async function doSyncAnonymousSession(metadata?: Record<string, string>): Promis
       window.localStorage.setItem(ANON_SESSION_METADATA_STORAGE_KEY, JSON.stringify(metadata))
     }
     notifyAnonymousSessionChange()
-  } catch {
+  } catch (err) {
+    lastAnonymousSessionError = { status: 0, body: err instanceof Error ? err.message : String(err) }
+    notifyAnonymousSessionChange()
     // Best-effort — personalization metadata, not required for the cart to work.
   }
+}
+
+// First-touch browsing-interest capture — a category or product page visit,
+// recorded as anonymous session metadata so it survives into
+// event.anonymous_session on signup (post-login-anonymous-session.js reads
+// it from there onto the new user's app_metadata).
+//
+// Metadata is creation-only (see doSyncAnonymousSession above), so this is
+// deliberately a *first-touch* signal, not a running log: once any session
+// exists — whichever came first, an interest capture or an add-to-cart —
+// its metadata is permanent for the life of that session, and every
+// subsequent call here is a no-op. That's a real product trade-off (the
+// user's SECOND category visit is never recorded), not an oversight; there
+// is no "update metadata on an existing session" to fall back to.
+export type BrowsingInterest =
+  | { type: "category"; value: string; label: string }
+  | { type: "product"; value: string; label: string }
+
+export function recordBrowsingInterest(interest: BrowsingInterest): void {
+  if (getStoredAnonymousSessionToken()) return
+  void syncAnonymousSession({
+    interest_type: interest.type,
+    interest_value: interest.value,
+    interest_label: interest.label,
+  })
 }
 
 // Call once the user has an authenticated session, to close out the

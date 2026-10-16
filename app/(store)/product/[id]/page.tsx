@@ -5,6 +5,7 @@ import type { Product } from "@/lib/types"
 import { AddToCartButton } from "./add-to-cart-button"
 import { Badge } from "@/components/ui/badge"
 import { formatGBP } from "@/lib/format"
+import { RecordBrowsingInterest } from "@/components/store/record-browsing-interest"
 
 interface ProductPageProps {
   params: Promise<{ id: string }>
@@ -36,6 +37,7 @@ export default async function ProductPage({ params }: ProductPageProps) {
 
   return (
     <div className="container mx-auto px-4 py-8">
+      <RecordBrowsingInterest interest={{ type: "product", value: product.id, label: product.name }} />
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12">
         {/* Product Images */}
         <div className="space-y-4">

@@ -1,5 +1,6 @@
 import { Suspense } from "react"
 import { ProductCard } from "@/components/store/product-card"
+import { RecordBrowsingInterest } from "@/components/store/record-browsing-interest"
 import { createClient } from "@/lib/supabase/server"
 import type { Product } from "@/lib/types"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -89,6 +90,14 @@ export default async function ShopPage({ searchParams }: ShopPageProps) {
 
   return (
     <div className="container mx-auto px-4 py-8">
+      {/* Not fired for a plain "All Products"/search browse — a category is
+          the one unambiguous interest signal here; a search term is too
+          noisy/user-specific to stamp onto a profile unreviewed. */}
+      {category && !search && (
+        <RecordBrowsingInterest
+          interest={{ type: "category", value: category, label: categoryNames[category] || category }}
+        />
+      )}
       <div className="mb-8">
         <h1 className="text-3xl font-semibold">{title}</h1>
         <p className="text-muted-foreground mt-2">
@@ -97,7 +106,7 @@ export default async function ShopPage({ searchParams }: ShopPageProps) {
             : "Browse our collection of premium fashion pieces"}
         </p>
       </div>
-      
+
       <Suspense fallback={<ProductGridSkeleton />}>
         <ProductGrid category={category} search={search} />
       </Suspense>

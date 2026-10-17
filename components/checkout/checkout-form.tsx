@@ -27,6 +27,7 @@ import {
   buildScopeUpgradeUrl,
   buildGuestConfirmationUrl,
 } from "@/lib/checkout/prefill"
+import { withAnonTransferToken } from "@/lib/anon-session-client"
 
 interface CheckoutFormProps {
   user: User | null
@@ -154,6 +155,19 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
     window.location.assign(await buildSignupUrl(formData))
   }
 
+  // Every plain "Sign in" link below is a direct /auth/login navigation —
+  // app/auth/[auth0]/route.ts proxies straight to Auth0's /authorize with
+  // no server-side chance to attach anon_transfer_token, since only this
+  // browser's localStorage holds the guest's session_token. Must go through
+  // withAnonTransferToken (same as the passkey/OTP checkout-signup path in
+  // guest-passkey-promotion.tsx) rather than a bare href, or an existing
+  // guest's cart/browsing-interest metadata never reaches the signed-in
+  // account.
+  async function redirectToSignIn(e: React.MouseEvent) {
+    e.preventDefault()
+    window.location.assign(await withAnonTransferToken("/auth/login?returnTo=/checkout"))
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
 
@@ -244,7 +258,7 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
         return
       }
       if ("needsLogin" in result) {
-        window.location.assign("/auth/login?returnTo=/checkout")
+        window.location.assign(await withAnonTransferToken("/auth/login?returnTo=/checkout"))
         return
       }
       toast.error(result.error || "Failed to create order")
@@ -280,6 +294,7 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
                 one step. Already have an account?{" "}
                 <a
                   href="/auth/login?returnTo=/checkout"
+                  onClick={redirectToSignIn}
                   className="underline font-medium"
                 >
                   Sign in
@@ -491,7 +506,7 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
           </Button>
           {!isLoggedIn && (
             <Button asChild type="button" variant="outline" size="lg" className="w-full">
-              <a href="/auth/login?returnTo=/checkout">
+              <a href="/auth/login?returnTo=/checkout" onClick={redirectToSignIn}>
                 Sign in to your account
               </a>
             </Button>

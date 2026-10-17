@@ -260,6 +260,21 @@ export async function mintAnonymousTransferToken(): Promise<string | null> {
   }
 }
 
+// Appends ?anon_transfer_token=... to any URL that will send the browser to
+// Auth0's /authorize — i.e. any /auth/login or /api/auth/*-session redirect.
+// Every call site that navigates there (a plain "Sign in" link, the
+// passkey/OTP checkout-signup completion redirect, buildSignupUrl, …) must
+// go through this, since only the browser holds the guest's session_token;
+// nothing server-side can mint or attach it. Best-effort: a guest with no
+// anonymous session (or a failed mint) still gets the unmodified URL.
+export async function withAnonTransferToken(url: string): Promise<string> {
+  const token = await mintAnonymousTransferToken()
+  if (!token) return url
+  const absolute = new URL(url, window.location.origin)
+  absolute.searchParams.set("anon_transfer_token", token)
+  return absolute.pathname + "?" + absolute.searchParams.toString()
+}
+
 // Call once the user has an authenticated session, to close out the
 // anonymous session that preceded it (Auth0 doesn't auto-invalidate it).
 export async function endAnonymousSession(): Promise<void> {

@@ -6,21 +6,13 @@ import { Fingerprint, Loader2, Mail } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp"
 import { toast } from "sonner"
-import { mintAnonymousTransferToken } from "@/lib/anon-session-client"
+import { withAnonTransferToken } from "@/lib/anon-session-client"
 
 // Both completion routes below hand back a redirect_url pointing at
 // /api/auth/passkey/session, the only place in this flow that actually
-// calls Auth0's /authorize — attach the guest's anon_transfer_token here,
-// right before navigating, since the server building redirect_url has no
-// access to this browser's localStorage. Best-effort: a guest with no
-// anonymous session (or a failed mint) still gets a normal redirect.
-async function withAnonTransferToken(redirectUrl: string): Promise<string> {
-  const token = await mintAnonymousTransferToken()
-  if (!token) return redirectUrl
-  const url = new URL(redirectUrl, window.location.origin)
-  url.searchParams.set("anon_transfer_token", token)
-  return url.pathname + "?" + url.searchParams.toString()
-}
+// calls Auth0's /authorize — withAnonTransferToken attaches the guest's
+// anon_transfer_token here, right before navigating, since the server
+// building redirect_url has no access to this browser's localStorage.
 
 interface PasskeyStartData {
   auth_session: string

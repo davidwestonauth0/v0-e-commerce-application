@@ -16,6 +16,7 @@ import { useState } from "react"
 import { useRouter } from "next/navigation"
 import { LanguagePicker } from "@/components/store/language-picker"
 import type { LocaleCode } from "@/lib/i18n"
+import { withAnonTransferToken } from "@/lib/anon-session-client"
 
 interface HeaderProps {
   user?: {
@@ -48,6 +49,17 @@ export function Header({ user, initialLocale, isImpersonationAdmin }: HeaderProp
       setSearchOpen(false)
       setSearchQuery("")
     }
+  }
+
+  // Plain navigation (not router.push) is required — see the comment on the
+  // <a> below — but that means nothing runs between the click and Auth0's
+  // middleware taking over, so the guest's anon_transfer_token (only this
+  // browser's localStorage has it) has to be attached here before the
+  // browser actually navigates. Same pattern as checkout-form.tsx's
+  // redirectToSignIn.
+  async function handleSignInClick(e: React.MouseEvent) {
+    e.preventDefault()
+    window.location.assign(await withAnonTransferToken("/auth/login"))
   }
 
   return (
@@ -171,8 +183,9 @@ export function Header({ user, initialLocale, isImpersonationAdmin }: HeaderProp
             ) : (
               // Plain <a> — /auth/login is handled by Auth0 middleware which
               // returns a redirect; <Link> would soft-fetch the RSC payload
-              // and the redirect would be swallowed.
-              <a href="/auth/login">
+              // and the redirect would be swallowed. onClick intercepts to
+              // attach anon_transfer_token first; href stays as a fallback.
+              <a href="/auth/login" onClick={handleSignInClick}>
                 <Button variant="ghost" size="sm" className="hidden sm:flex">
                   Sign In
                 </Button>

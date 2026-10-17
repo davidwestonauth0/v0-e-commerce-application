@@ -131,6 +131,120 @@ export async function markEmailVerified(userId: string): Promise<void> {
   await patchUser(userId, { email_verified: true })
 }
 
+// --- Debug widget: toggle custom email/phone providers on/off ---
+// Backs components/store/provider-toggle-debug.tsx. Both providers are
+// tenant-wide settings (not user-scoped), so unlike everything else in this
+// file there's no userId involved — just flip whatever provider is
+// currently configured for OTP delivery during a demo.
+
+export interface EmailProviderStatus {
+  configured: boolean
+  name?: string
+  enabled?: boolean
+}
+
+// GET /emails/provider 404s when no provider has ever been configured on
+// the tenant — treated as "nothing to toggle" rather than an error.
+export async function getEmailProviderStatus(): Promise<EmailProviderStatus> {
+  const token = await getManagementApiToken()
+  const domain = getCanonicalDomain()
+
+  const res = await fetch(`https://${domain}/api/v2/emails/provider`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (res.status === 404) return { configured: false }
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { message?: string; error?: string }
+    throw new ManagementApiError(
+      err.message ?? err.error ?? `Failed to get email provider (${res.status})`,
+      res.status,
+    )
+  }
+  const data = (await res.json()) as { name?: string; enabled?: boolean }
+  return { configured: true, name: data.name, enabled: data.enabled }
+}
+
+// PATCH /emails/provider — `name` isn't required by Auth0 for a bare
+// enabled/disabled toggle (at least one field must be present, but it
+// doesn't have to be every field), so this never touches credentials.
+export async function setEmailProviderEnabled(enabled: boolean): Promise<void> {
+  const token = await getManagementApiToken()
+  const domain = getCanonicalDomain()
+
+  const res = await fetch(`https://${domain}/api/v2/emails/provider`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ enabled }),
+  })
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { message?: string; error?: string }
+    throw new ManagementApiError(
+      err.message ?? err.error ?? `Failed to update email provider (${res.status})`,
+      res.status,
+    )
+  }
+}
+
+export interface PhoneProviderStatus {
+  configured: boolean
+  id?: string
+  name?: string
+  disabled?: boolean
+}
+
+// GET /branding/phone/providers — a list endpoint (a tenant could in theory
+// have more than one), but every tenant this app targets has at most the
+// single custom/Twilio provider configured for passwordless SMS, so this
+// surfaces just the first entry.
+export async function getPhoneProviderStatus(): Promise<PhoneProviderStatus> {
+  const token = await getManagementApiToken()
+  const domain = getCanonicalDomain()
+
+  const res = await fetch(`https://${domain}/api/v2/branding/phone/providers`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { message?: string; error?: string }
+    throw new ManagementApiError(
+      err.message ?? err.error ?? `Failed to get phone providers (${res.status})`,
+      res.status,
+    )
+  }
+  const data = (await res.json()) as { providers?: Array<{ id: string; name: string; disabled: boolean }> }
+  const provider = data.providers?.[0]
+  if (!provider) return { configured: false }
+  return { configured: true, id: provider.id, name: provider.name, disabled: provider.disabled }
+}
+
+// PATCH /branding/phone/providers/{id} — note the inverted polarity vs. the
+// email provider: this API uses `disabled`, not `enabled`.
+export async function setPhoneProviderDisabled(providerId: string, disabled: boolean): Promise<void> {
+  const token = await getManagementApiToken()
+  const domain = getCanonicalDomain()
+
+  const res = await fetch(
+    `https://${domain}/api/v2/branding/phone/providers/${encodeURIComponent(providerId)}`,
+    {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ disabled }),
+    },
+  )
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { message?: string; error?: string }
+    throw new ManagementApiError(
+      err.message ?? err.error ?? `Failed to update phone provider (${res.status})`,
+      res.status,
+    )
+  }
+}
+
 export interface ManagementUserSummary {
   user_id: string
   email: string

@@ -189,10 +189,14 @@ async function doSyncAnonymousSession(metadata?: Record<string, string>): Promis
   }
 }
 
-// First-touch browsing-interest capture — a category or product page visit,
-// recorded as anonymous session metadata so it survives into
-// event.anonymous_session on signup (post-login-anonymous-session.js reads
-// it from there onto the new user's app_metadata).
+// First-touch browsing-interest capture — a shop/category or product-detail
+// page visit, recorded at the CATEGORY level (not the specific product_id —
+// a product's own category is the durable, reusable personalization signal;
+// which single product a guest viewed once is far less useful on its own,
+// and is already captured anyway if they add it to cart). Recorded as
+// anonymous session metadata so it survives into event.anonymous_session on
+// signup (post-login-anonymous-session.js reads it from there onto the new
+// user's app_metadata).
 //
 // Metadata is creation-only (see doSyncAnonymousSession above), so this is
 // deliberately a *first-touch* signal, not a running log: once any session
@@ -201,9 +205,11 @@ async function doSyncAnonymousSession(metadata?: Record<string, string>): Promis
 // subsequent call here is a no-op. That's a real product trade-off (the
 // user's SECOND category visit is never recorded), not an oversight; there
 // is no "update metadata on an existing session" to fall back to.
-export type BrowsingInterest =
-  | { type: "category"; value: string; label: string }
-  | { type: "product"; value: string; label: string }
+export interface BrowsingInterest {
+  type: "category"
+  value: string
+  label: string
+}
 
 export function recordBrowsingInterest(interest: BrowsingInterest): void {
   if (getStoredAnonymousSessionToken()) return

@@ -19,13 +19,16 @@
  *    personalization:
  *      - cart: pre-checkout cart, synced from lib/cart-context.tsx.
  *      - interest_type/interest_value/interest_label: first-touch browsing
- *        interest (a category or product view), synced from
- *        lib/anon-session-client.ts's recordBrowsingInterest(), fired by
- *        components/store/record-browsing-interest.tsx on the shop/product
- *        pages. Because metadata is write-once, this is whichever of
- *        "browsed a category/product" or "added to cart" happened FIRST in
- *        that guest session — never both, and never a running log of every
- *        page the guest visited (unlike linked_sessions above).
+ *        interest, always category-level (the shop page's category filter,
+ *        OR a product page's own product.category — never a specific
+ *        product_id, which is far less reusable as a signal and already
+ *        captured anyway if the guest adds that product to cart), synced
+ *        from lib/anon-session-client.ts's recordBrowsingInterest(), fired
+ *        by components/store/record-browsing-interest.tsx on the
+ *        shop/product pages. Because metadata is write-once, this is
+ *        whichever of "browsed a category" or "added to cart" happened
+ *        FIRST in that guest session — never both, and never a running log
+ *        of every page the guest visited (unlike linked_sessions above).
  *
  * Anonymous session metadata is untrusted/unverified input — never treat it
  * as authoritative, and never store anything sensitive there.
@@ -67,14 +70,10 @@ exports.onExecutePostLogin = async (event, api) => {
     }
   }
 
-  // 3. First-touch browsing interest.
+  // 3. First-touch browsing interest — always category-level, see above.
   const interestType = metadata.interest_type
   const interestValue = metadata.interest_value
-  if (
-    (interestType === "category" || interestType === "product") &&
-    typeof interestValue === "string" &&
-    interestValue
-  ) {
+  if (interestType === "category" && typeof interestValue === "string" && interestValue) {
     api.user.setAppMetadata("browsing_interest", {
       type: interestType,
       value: interestValue,

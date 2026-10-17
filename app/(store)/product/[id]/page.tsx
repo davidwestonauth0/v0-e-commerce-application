@@ -37,7 +37,14 @@ export default async function ProductPage({ params }: ProductPageProps) {
 
   return (
     <div className="container mx-auto px-4 py-8">
-      <RecordBrowsingInterest interest={{ type: "product", value: product.id, label: product.name }} />
+      {/* Category-level, not product-level — a product's category is the
+          durable, reusable personalization signal (recommend more of this
+          category later); the specific product_id a guest viewed once is
+          far less useful on its own and is already captured anyway if they
+          add it to cart (CartItem carries product_id). */}
+      <RecordBrowsingInterest
+        interest={{ type: "category", value: product.category, label: product.category }}
+      />
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12">
         {/* Product Images */}
         <div className="space-y-4">

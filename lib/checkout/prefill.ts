@@ -148,8 +148,16 @@ export function buildGuestConfirmationUrl(orderNumber: string, email: string): s
  * carried as a custom `account_details` query parameter (base64url-encoded JSON).
  * The Auth0 tenant is expected to have an Action / Form that consumes this
  * parameter to prefill the signup screen.
+ *
+ * Also mints and attaches `anon_transfer_token` (lib/anon-session-client.ts)
+ * if a guest anonymous session exists — signup is this app's richest
+ * personalization moment for that session's cart/browsing-interest
+ * metadata, since post-login-anonymous-session.js reads it via
+ * event.anonymous_session. Minting is best-effort: a guest with no
+ * anonymous session (or a failed mint) still gets a normal signup URL, just
+ * without that param.
  */
-export function buildSignupUrl(form: CheckoutFormSnapshot): string {
+export async function buildSignupUrl(form: CheckoutFormSnapshot): Promise<string> {
   const accountDetails = base64UrlEncode(
     JSON.stringify({
       first_name: form.first_name,
@@ -171,6 +179,11 @@ export function buildSignupUrl(form: CheckoutFormSnapshot): string {
   })
   if (form.email) {
     params.set("login_hint", form.email)
+  }
+  const { mintAnonymousTransferToken } = await import("@/lib/anon-session-client")
+  const transferToken = await mintAnonymousTransferToken()
+  if (transferToken) {
+    params.set("anon_transfer_token", transferToken)
   }
   return `/auth/login?${params.toString()}`
 }

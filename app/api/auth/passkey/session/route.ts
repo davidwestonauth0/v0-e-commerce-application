@@ -28,6 +28,15 @@ export async function GET(request: NextRequest) {
   const idTokenHint = searchParams.get("id_token_hint")
   const prompt = searchParams.get("prompt")
 
+  // Minted browser-side (lib/anon-session-client.ts's
+  // mintAnonymousTransferToken()) just before this route was linked to —
+  // this is the only point in the checkout passkey/OTP signup flow that
+  // actually calls /authorize, so it's the only point that CAN attach this.
+  // Forwarded as-is to Auth0; links the guest's cart/browsing-interest
+  // metadata onto the new account via event.anonymous_session in
+  // post-login-anonymous-session.js.
+  const anonTransferToken = searchParams.get("anon_transfer_token")
+
   // Use the guest session ID threaded through returnTo as the correlation ID
   // so the full guest-checkout → passkey → claim transaction is traceable in
   // Auth0 tenant logs via log.references.correlation_id.
@@ -37,6 +46,7 @@ export async function GET(request: NextRequest) {
   if (idTokenHint) {
     const params: Record<string, string> = { prompt: prompt ?? "none", correlation_id: correlationId }
     if (idTokenHint) params.id_token_hint = idTokenHint
+    if (anonTransferToken) params.anon_transfer_token = anonTransferToken
     return auth0.startInteractiveLogin({
       authorizationParameters: params,
       returnTo,
@@ -55,6 +65,7 @@ export async function GET(request: NextRequest) {
       code_challenge: codeChallenge,
       code_challenge_method: "S256",
       correlation_id: correlationId,
+      ...(anonTransferToken ? { anon_transfer_token: anonTransferToken } : {}),
     },
     returnTo,
   })

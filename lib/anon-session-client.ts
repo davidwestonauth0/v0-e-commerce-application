@@ -220,6 +220,46 @@ export function recordBrowsingInterest(interest: BrowsingInterest): void {
   })
 }
 
+// Mints a short-lived, single-use anon_transfer_token for the stored guest
+// session, to be passed as the ?anon_transfer_token=... query param on an
+// /authorize (i.e. /auth/login) redirect — this is the actual, documented
+// linking mechanism (https://auth0.com/docs/manage-users/sessions/anonymous-sessions,
+// "Transfer a session through a transfer ticket"), explicit and cookieless,
+// not something that happens implicitly via the auth0_anon cookie. Returns
+// null if there's no guest session to transfer, or the mint call fails —
+// callers should treat that as "proceed without linking" rather than block
+// the login.
+export async function mintAnonymousTransferToken(): Promise<string | null> {
+  const domain = getDomain()
+  const clientId = getClientId()
+  const sessionToken = getStoredAnonymousSessionToken()
+  if (!domain || !clientId || !sessionToken) return null
+
+  try {
+    const res = await fetch(`https://${domain}/anonymous/token`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        client_id: clientId,
+        session_token: sessionToken,
+        audience: "urn:auth0:anon_transfer",
+      }),
+    })
+    if (!res.ok) {
+      lastAnonymousSessionError = { status: res.status, body: await res.json().catch(() => null) }
+      notifyAnonymousSessionChange()
+      return null
+    }
+    const data = (await res.json()) as { anon_transfer_token?: string }
+    return data.anon_transfer_token ?? null
+  } catch (err) {
+    lastAnonymousSessionError = { status: 0, body: err instanceof Error ? err.message : String(err) }
+    notifyAnonymousSessionChange()
+    return null
+  }
+}
+
 // Call once the user has an authenticated session, to close out the
 // anonymous session that preceded it (Auth0 doesn't auto-invalidate it).
 export async function endAnonymousSession(): Promise<void> {

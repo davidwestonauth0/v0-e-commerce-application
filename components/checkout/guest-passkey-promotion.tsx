@@ -6,6 +6,21 @@ import { Fingerprint, Loader2, Mail } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp"
 import { toast } from "sonner"
+import { mintAnonymousTransferToken } from "@/lib/anon-session-client"
+
+// Both completion routes below hand back a redirect_url pointing at
+// /api/auth/passkey/session, the only place in this flow that actually
+// calls Auth0's /authorize — attach the guest's anon_transfer_token here,
+// right before navigating, since the server building redirect_url has no
+// access to this browser's localStorage. Best-effort: a guest with no
+// anonymous session (or a failed mint) still gets a normal redirect.
+async function withAnonTransferToken(redirectUrl: string): Promise<string> {
+  const token = await mintAnonymousTransferToken()
+  if (!token) return redirectUrl
+  const url = new URL(redirectUrl, window.location.origin)
+  url.searchParams.set("anon_transfer_token", token)
+  return url.pathname + "?" + url.searchParams.toString()
+}
 
 interface PasskeyStartData {
   auth_session: string
@@ -63,7 +78,7 @@ export function GuestPasskeyPromotion({ email, name, orderNumber }: GuestPasskey
 
       setStep("done")
       // Step 4: native-to-web SSO — establish the Auth0 web session
-      window.location.assign(completeBody.redirect_url)
+      window.location.assign(await withAnonTransferToken(completeBody.redirect_url))
     } catch (err) {
       setStep("idle")
       const isCancel =
@@ -113,7 +128,7 @@ export function GuestPasskeyPromotion({ email, name, orderNumber }: GuestPasskey
         throw new Error(body.error ?? `Verification failed (${res.status})`)
       }
       setStep("done")
-      window.location.assign(body.redirect_url)
+      window.location.assign(await withAnonTransferToken(body.redirect_url))
     } catch (err) {
       setStep("otp-sent")
       toast.error(err instanceof Error ? err.message : "Could not verify code")

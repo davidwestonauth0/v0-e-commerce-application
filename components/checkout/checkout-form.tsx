@@ -150,8 +150,8 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
     window.location.assign(buildScopeUpgradeUrl("/checkout"))
   }
 
-  function redirectForSignup() {
-    window.location.assign(buildSignupUrl(formData))
+  async function redirectForSignup() {
+    window.location.assign(await buildSignupUrl(formData))
   }
 
   const handleSubmit = async (e: React.FormEvent) => {

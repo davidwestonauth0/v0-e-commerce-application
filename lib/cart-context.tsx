@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from "react"
 import type { CartItem } from "./types"
-import { syncAnonymousSession } from "./anon-session-client"
+import { syncAnonymousSession, getStoredAnonymousSessionToken } from "./anon-session-client"
 
 interface CartContextType {
   items: CartItem[]
@@ -46,8 +46,16 @@ export function CartProvider({ children }: { children: ReactNode }) {
   // it's available for personalization at signup/login (event.anonymous_session
   // in a post-login Action). Debounced and batched — Auth0's guidance is to
   // avoid updating anonymous session metadata on every change.
+  //
+  // Deliberately does NOT create a session on its own for an empty cart —
+  // only ever renews one that already exists (e.g. started by
+  // recordBrowsingInterest() on a shop/product page). Without this guard,
+  // this effect's dependency on `items`/`isLoaded` means it fires on EVERY
+  // page CartProvider wraps, including the home page, immediately creating
+  // a guest session before the visitor has shown any actual interest.
   useEffect(() => {
     if (!isLoaded) return
+    if (items.length === 0 && !getStoredAnonymousSessionToken()) return
     const timeout = setTimeout(() => {
       syncAnonymousSession({
         // Auth0's anonymous session metadata only accepts string values,

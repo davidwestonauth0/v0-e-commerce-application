@@ -5,6 +5,8 @@ import {
   getPhoneProviderStatus,
   setPhoneProviderDisabled,
   ManagementApiError,
+  type EmailProviderStatus,
+  type PhoneProviderStatus,
 } from "@/lib/auth0-management"
 
 // Backs ProviderToggleDebug — flips the tenant's custom email/phone
@@ -22,17 +24,33 @@ function forbidden() {
   return NextResponse.json({ error: "Provider toggling is disabled in this environment" }, { status: 404 })
 }
 
+// Email and phone each need their own Management API scope
+// (read:email_provider / read:phone_providers) — if only one is missing,
+// Promise.all would reject the whole response and hide the provider that
+// DID load, making a scope problem on one look like a total outage. Each
+// is fetched and reported independently instead, with per-provider errors
+// (e.g. a 403 from a missing scope) surfaced rather than swallowed.
+async function loadEmailStatus(): Promise<{ status: EmailProviderStatus | null; error: string | null }> {
+  try {
+    return { status: await getEmailProviderStatus(), error: null }
+  } catch (err) {
+    return { status: null, error: err instanceof Error ? err.message : "Failed to load email provider" }
+  }
+}
+
+async function loadPhoneStatus(): Promise<{ status: PhoneProviderStatus | null; error: string | null }> {
+  try {
+    return { status: await getPhoneProviderStatus(), error: null }
+  } catch (err) {
+    return { status: null, error: err instanceof Error ? err.message : "Failed to load phone provider" }
+  }
+}
+
 export async function GET() {
   if (!ALLOWED) return forbidden()
 
-  try {
-    const [email, phone] = await Promise.all([getEmailProviderStatus(), getPhoneProviderStatus()])
-    return NextResponse.json({ email, phone })
-  } catch (err) {
-    const status = err instanceof ManagementApiError && err.status ? err.status : 500
-    const message = err instanceof Error ? err.message : "Failed to load provider status"
-    return NextResponse.json({ error: message }, { status })
-  }
+  const [email, phone] = await Promise.all([loadEmailStatus(), loadPhoneStatus()])
+  return NextResponse.json({ email, phone })
 }
 
 export async function POST(request: NextRequest) {
@@ -65,6 +83,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: message }, { status })
   }
 
-  const [email, phone] = await Promise.all([getEmailProviderStatus(), getPhoneProviderStatus()])
+  const [email, phone] = await Promise.all([loadEmailStatus(), loadPhoneStatus()])
   return NextResponse.json({ email, phone })
 }

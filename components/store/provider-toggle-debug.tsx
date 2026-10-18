@@ -31,8 +31,8 @@ interface PhoneProviderStatus {
 }
 
 interface ProvidersSnapshot {
-  email: EmailProviderStatus
-  phone: PhoneProviderStatus
+  email: { status: EmailProviderStatus | null; error: string | null }
+  phone: { status: PhoneProviderStatus | null; error: string | null }
 }
 
 export function ProviderToggleDebug() {
@@ -93,14 +93,15 @@ export function ProviderToggleDebug() {
   }
 
   async function togglePhone(enabled: boolean) {
-    if (!snapshot?.phone.id) return
+    const providerId = snapshot?.phone.status?.id
+    if (!providerId) return
     setLoading(true)
     setError(null)
     try {
       const res = await fetch("/api/debug/providers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ target: "phone", enabled, providerId: snapshot.phone.id }),
+        body: JSON.stringify({ target: "phone", enabled, providerId }),
       })
       const data = await res.json()
       if (!res.ok) {
@@ -135,47 +136,57 @@ export function ProviderToggleDebug() {
               <div>
                 <div className="flex items-center justify-between">
                   <span className="text-violet-700">Email provider</span>
-                  {snapshot.email.configured ? (
+                  {snapshot.email.error ? (
+                    <span className="text-red-700">error</span>
+                  ) : snapshot.email.status?.configured ? (
                     <button
                       type="button"
                       disabled={loading}
-                      onClick={() => toggleEmail(!snapshot.email.enabled)}
+                      onClick={() => toggleEmail(!snapshot.email.status?.enabled)}
                       className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                        snapshot.email.enabled
+                        snapshot.email.status.enabled
                           ? "bg-green-600 text-white hover:bg-green-700"
                           : "bg-zinc-400 text-white hover:bg-zinc-500"
                       } disabled:opacity-50`}
                     >
-                      {snapshot.email.enabled ? "Enabled" : "Disabled"}
+                      {snapshot.email.status.enabled ? "Enabled" : "Disabled"}
                     </button>
                   ) : (
                     <span className="text-violet-700">(none configured)</span>
                   )}
                 </div>
-                {snapshot.email.name && <p className="mt-1 text-violet-700">name: {snapshot.email.name}</p>}
+                {snapshot.email.error && <p className="mt-1 break-all text-red-700">{snapshot.email.error}</p>}
+                {snapshot.email.status?.name && (
+                  <p className="mt-1 text-violet-700">name: {snapshot.email.status.name}</p>
+                )}
               </div>
 
               <div>
                 <div className="flex items-center justify-between">
                   <span className="text-violet-700">Phone provider</span>
-                  {snapshot.phone.configured ? (
+                  {snapshot.phone.error ? (
+                    <span className="text-red-700">error</span>
+                  ) : snapshot.phone.status?.configured ? (
                     <button
                       type="button"
                       disabled={loading}
-                      onClick={() => togglePhone(Boolean(snapshot.phone.disabled))}
+                      onClick={() => togglePhone(Boolean(snapshot.phone.status?.disabled))}
                       className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                        !snapshot.phone.disabled
+                        !snapshot.phone.status.disabled
                           ? "bg-green-600 text-white hover:bg-green-700"
                           : "bg-zinc-400 text-white hover:bg-zinc-500"
                       } disabled:opacity-50`}
                     >
-                      {!snapshot.phone.disabled ? "Enabled" : "Disabled"}
+                      {!snapshot.phone.status.disabled ? "Enabled" : "Disabled"}
                     </button>
                   ) : (
                     <span className="text-violet-700">(none configured)</span>
                   )}
                 </div>
-                {snapshot.phone.name && <p className="mt-1 text-violet-700">name: {snapshot.phone.name}</p>}
+                {snapshot.phone.error && <p className="mt-1 break-all text-red-700">{snapshot.phone.error}</p>}
+                {snapshot.phone.status?.name && (
+                  <p className="mt-1 text-violet-700">name: {snapshot.phone.status.name}</p>
+                )}
               </div>
 
               <button

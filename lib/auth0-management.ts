@@ -143,8 +143,11 @@ export interface EmailProviderStatus {
   enabled?: boolean
 }
 
-// GET /emails/provider 404s when no provider has ever been configured on
-// the tenant — treated as "nothing to toggle" rather than an error.
+// GET /emails/provider requires read:email_provider (distinct from
+// update:email_provider, needed for the PATCH below — both must be
+// authorized on the client-credentials grant for this widget to work).
+// 404s when no provider has ever been configured on the tenant — treated
+// as "nothing to toggle" rather than an error.
 export async function getEmailProviderStatus(): Promise<EmailProviderStatus> {
   const token = await getManagementApiToken()
   const domain = getCanonicalDomain()

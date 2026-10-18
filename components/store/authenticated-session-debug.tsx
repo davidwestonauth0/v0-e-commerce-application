@@ -34,8 +34,12 @@ function isJwt(value: string): boolean {
   }
 }
 
+// jwt.io now expects the token in the URL fragment, not the query string —
+// a bare ?token= redirects to #token= with a "use_hash" warning banner
+// (confirmed live). The fragment never leaves the browser (no server logs,
+// no Referer header), which is presumably why.
 function jwtIoUrl(token: string): string {
-  return `https://jwt.io/?token=${encodeURIComponent(token)}`
+  return `https://jwt.io/#token=${encodeURIComponent(token)}`
 }
 
 function truncate(value: string, length = 24): string {

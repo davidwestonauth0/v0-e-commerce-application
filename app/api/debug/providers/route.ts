@@ -14,11 +14,13 @@ import {
 // what happens when passwordless OTP delivery is unavailable (e.g. the
 // fallback UI, error states) without actually breaking credentials.
 // Tenant-wide, not user-scoped — unlike every other debug route, this one
-// MUTATES shared Auth0 tenant config, so it's gated more strictly than the
-// NEXT_PUBLIC_SHOW_DEBUG_WIDGETS flag alone: disabled in production outright,
-// regardless of that flag.
-const SHOW_DEBUG_WIDGETS = process.env.NEXT_PUBLIC_SHOW_DEBUG_WIDGETS !== "false"
-const ALLOWED = SHOW_DEBUG_WIDGETS && process.env.NODE_ENV !== "production"
+// MUTATES shared Auth0 tenant config. Still gated on the same single flag
+// every other debug widget uses (NOT also on NODE_ENV !== "production" —
+// this app's demo deployments run with NODE_ENV=production on Vercel, so
+// that would disable the feature in the exact environment it's meant to
+// be demoed from; NEXT_PUBLIC_SHOW_DEBUG_WIDGETS=false is the intended way
+// to turn this off for a real production deployment).
+const ALLOWED = process.env.NEXT_PUBLIC_SHOW_DEBUG_WIDGETS !== "false"
 
 function forbidden() {
   return NextResponse.json({ error: "Provider toggling is disabled in this environment" }, { status: 404 })

@@ -58,14 +58,14 @@ export class MyAccountApiError extends Error {
 // actually calling connected-accounts endpoints. Mixing them into every My
 // Account API call would break passkey / TOTP enrollment for users whose
 // refresh tokens were issued before CA scopes were consented.
-const AUTH_METHODS_SCOPES = [
+export const AUTH_METHODS_SCOPES = [
   "read:me:authentication_methods",
   "create:me:authentication_methods",
   "update:me:authentication_methods",
   "delete:me:authentication_methods",
 ].join(" ")
 
-const CA_SCOPES = [
+export const CA_SCOPES = [
   "read:me:connected_accounts",
   "create:me:connected_accounts",
   "delete:me:connected_accounts",
@@ -74,8 +74,10 @@ const CA_SCOPES = [
 // The My Account API is registered against the tenant's canonical domain
 // (e.g. https://your-tenant.eu.auth0.com/me/) even when the app uses a custom
 // domain for sign-in. Honour an explicit override; otherwise fall back to the
-// issuer domain.
-function getAudience(): string {
+// issuer domain. Exported so proxy.ts can warm this audience's token cache
+// in middleware (see its own comment on why) — AUTH_METHODS_SCOPES/CA_SCOPES
+// below are exported alongside it for the same reason.
+export function getAudience(): string {
   const override = process.env.AUTH0_MY_ACCOUNT_AUDIENCE
   if (override) return override
   const domain = getDomain()

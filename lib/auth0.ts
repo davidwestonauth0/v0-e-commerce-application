@@ -46,7 +46,14 @@ export const auth0 = isAuth0Configured
       sessionStore: authSessionStore,
       authorizationParameters: {
         audience: ORDERS_AUDIENCE || undefined,
-        scope: "openid profile email offline_access orders:read orders:write",
+        // TEST: online_access instead of offline_access, to see live
+        // whether an Online Refresh Token (ORT) survives the My Account API
+        // MRRT cross-audience exchange (lib/auth0-myaccount.ts's
+        // getMyAccountToken) and the passkey/OTP session-bridge flow
+        // (lib/auth0-session-bridge.ts), both of which currently assume a
+        // standalone refresh_token. Expect one or both to break — this is
+        // deliberately NOT a permanent change; revert once observed.
+        scope: "openid profile email online_access orders:read orders:write",
       },
       async onCallback(error, ctx) {
         const base = ctx.appBaseUrl || appBaseUrl

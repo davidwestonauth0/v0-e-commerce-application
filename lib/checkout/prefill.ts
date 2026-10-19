@@ -50,8 +50,10 @@ export interface CheckoutPrefill {
 // scope-upgrade redirect doesn't drop scopes the session already has — Auth0
 // returns only what's asked for, so omitting orders:read here would silently
 // downgrade the session.
+// TEST: online_access swap — see lib/auth0.ts's matching comment. Revert
+// alongside that one.
 export const SESSION_SCOPE =
-  "openid profile email address offline_access orders:read orders:write"
+  "openid profile email address online_access orders:read orders:write"
 
 function emptyPrefill(): CheckoutPrefill {
   return {

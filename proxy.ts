@@ -1,5 +1,6 @@
 import { type NextRequest } from "next/server"
-import { auth0 } from "@/lib/auth0"
+import { auth0, ORDERS_AUDIENCE } from "@/lib/auth0"
+import { getAudience as getMyAccountAudience, AUTH_METHODS_SCOPES, CA_SCOPES } from "@/lib/auth0-myaccount"
 
 export async function proxy(request: NextRequest) {
   // If Auth0 is not configured, just continue without authentication
@@ -11,7 +12,45 @@ export async function proxy(request: NextRequest) {
   // so that OIDC discovery can make outbound HTTPS requests. The Edge Runtime
   // used by this proxy gets ECONNRESET from login.maison.westondemos.co.uk
   // due to undici connection behaviour in the Turbopack dev sandbox.
-  return await auth0.middleware(request)
+  const response = await auth0.middleware(request)
+
+  // Warm every audience app/(store)/account/page.tsx's render will need a
+  // token for, here in middleware where getAccessToken(req, res) CAN
+  // persist a refreshed token set back onto the response cookies. That page
+  // is a Server Component calling lib/api/orders-client.ts and
+  // lib/auth0-myaccount.ts functions during render, all of which end up
+  // calling auth0.getAccessToken() with no req/res — the SDK's app-router
+  // fallback for that case tries `cookies()` directly, which Server
+  // Components can't write to, so any refresh it triggers is silently
+  // dropped ("Failed to persist the updated token set..."). The NEXT
+  // request then reads a stale, already-rotated refresh token from the
+  // session store. Pre-refreshing here, with a real NextResponse to write
+  // to, means the Server Component's later getAccessToken() calls almost
+  // always hit an already-fresh cache entry per (audience, scope) and never
+  // need to refresh (and silently fail to persist) themselves.
+  //
+  // Three separate calls, not one merged one: the SDK caches access tokens
+  // per exact (audience, scope) pair, and the page's three call sites
+  // (orders-client, listAuthenticationMethods, listConnections/
+  // listConnectedAccounts) each request a different one of these.
+  //
+  // Scoped to the (store) account section only — the one place this
+  // matters today — rather than every request, to avoid extra Auth0 round
+  // trips on routes that never read the session's tokens at all.
+  if (response && request.nextUrl.pathname.startsWith("/account")) {
+    const myAccountAudience = getMyAccountAudience()
+    await Promise.allSettled([
+      auth0.getAccessToken(request, response, { audience: ORDERS_AUDIENCE || undefined }),
+      auth0.getAccessToken(request, response, { audience: myAccountAudience, scope: AUTH_METHODS_SCOPES }),
+      auth0.getAccessToken(request, response, { audience: myAccountAudience, scope: CA_SCOPES }),
+    ])
+    // Best-effort warm-up — allSettled so one failing audience (no session,
+    // token revoked, My Account API not activated, ...) doesn't stop the
+    // others from warming. Any that still fail just leave the page's own
+    // call to surface the real error, same as before this change.
+  }
+
+  return response
 }
 
 export const config = {

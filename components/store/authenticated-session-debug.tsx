@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { decodeJwt } from "jose"
+import { TokenValue } from "@/components/store/debug-token-value"
 
 // Authenticated-user counterpart to GuestSessionDebug — same jwt.io-link +
 // expand/collapse pattern, but for a real Auth0 login session rather than
@@ -25,49 +25,12 @@ interface AuthenticatedSessionSnapshot {
   expiresAt: number | null
 }
 
-function isJwt(value: string): boolean {
-  try {
-    decodeJwt(value)
-    return true
-  } catch {
-    return false
-  }
-}
-
-// jwt.io now expects the token in the URL fragment, not the query string —
-// a bare ?token= redirects to #token= with a "use_hash" warning banner
-// (confirmed live). The fragment never leaves the browser (no server logs,
-// no Referer header), which is presumably why.
-function jwtIoUrl(token: string): string {
-  return `https://jwt.io/#token=${encodeURIComponent(token)}`
-}
-
-function truncate(value: string, length = 24): string {
-  return value.length > length ? `${value.slice(0, length)}…` : value
-}
-
 function TokenRow({ label, token }: { label: string; token: string | null }) {
   return (
     <div>
       <dt className="text-sky-700">{label}</dt>
       <dd className="break-all">
-        {token ? (
-          <>
-            {truncate(token, 48)}
-            {isJwt(token) && (
-              <a
-                href={jwtIoUrl(token)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="ml-2 underline hover:text-sky-700"
-              >
-                jwt.io ↗
-              </a>
-            )}
-          </>
-        ) : (
-          "(none)"
-        )}
+        {token ? <TokenValue token={token} linkClassName="hover:text-sky-700" /> : "(none)"}
       </dd>
     </div>
   )

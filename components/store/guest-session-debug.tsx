@@ -10,6 +10,7 @@ import {
   endAnonymousSession,
   onAnonymousSessionChange,
 } from "@/lib/anon-session-client"
+import { TokenValue } from "@/components/store/debug-token-value"
 
 // Visible-when-present widget for watching the Anonymous Sessions flow
 // (lib/anon-session-client.ts) actually happen — session_token creation/
@@ -31,27 +32,6 @@ interface GuestSessionSnapshot {
   lastError: { status: number; body: unknown } | null
 }
 
-// Auth0's /anonymous/token session_token isn't documented as a JWT (it's
-// described as an opaque continuation token) — guard the decode rather than
-// assume, so a format change here just hides the jwt.io link instead of
-// throwing.
-function isJwt(value: string): boolean {
-  try {
-    decodeJwt(value)
-    return true
-  } catch {
-    return false
-  }
-}
-
-// jwt.io now expects the token in the URL fragment, not the query string —
-// a bare ?token= redirects to #token= with a "use_hash" warning banner
-// (confirmed live). The fragment never leaves the browser (no server logs,
-// no Referer header), which is presumably why.
-function jwtIoUrl(token: string): string {
-  return `https://jwt.io/#token=${encodeURIComponent(token)}`
-}
-
 function readSnapshot(): GuestSessionSnapshot {
   const sessionToken = getStoredAnonymousSessionToken()
   const accessToken = getStoredAnonymousAccessToken()
@@ -70,10 +50,6 @@ function readSnapshot(): GuestSessionSnapshot {
   }
 
   return { sessionToken, accessToken, guestId, accessTokenExpiresAt, metadata, lastError: getLastAnonymousSessionError() }
-}
-
-function truncate(value: string, length = 24): string {
-  return value.length > length ? `${value.slice(0, length)}…` : value
 }
 
 export function GuestSessionDebug({ isAuthenticated }: { isAuthenticated: boolean }) {
@@ -113,17 +89,7 @@ export function GuestSessionDebug({ isAuthenticated }: { isAuthenticated: boolea
               <div>
                 <dt className="text-amber-700">session_token</dt>
                 <dd className="break-all">
-                  {truncate(snapshot.sessionToken, 48)}
-                  {isJwt(snapshot.sessionToken) && (
-                    <a
-                      href={jwtIoUrl(snapshot.sessionToken)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="ml-2 underline hover:text-amber-700"
-                    >
-                      jwt.io ↗
-                    </a>
-                  )}
+                  <TokenValue token={snapshot.sessionToken} linkClassName="hover:text-amber-700" />
                 </dd>
               </div>
             )}
@@ -131,19 +97,7 @@ export function GuestSessionDebug({ isAuthenticated }: { isAuthenticated: boolea
               <dt className="text-amber-700">access_token</dt>
               <dd className="break-all">
                 {snapshot.accessToken ? (
-                  <>
-                    {truncate(snapshot.accessToken, 48)}
-                    {isJwt(snapshot.accessToken) && (
-                      <a
-                        href={jwtIoUrl(snapshot.accessToken)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="ml-2 underline hover:text-amber-700"
-                      >
-                        jwt.io ↗
-                      </a>
-                    )}
-                  </>
+                  <TokenValue token={snapshot.accessToken} linkClassName="hover:text-amber-700" />
                 ) : (
                   "(none)"
                 )}

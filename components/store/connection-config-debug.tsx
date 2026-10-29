@@ -29,11 +29,13 @@ interface ConnectionConfigStatus {
       verificationMethod: "link" | "otp"
       signupStatus: SignupStatus
       signupVerificationActive: boolean
+      profileRequired: boolean
     }
     phoneNumber: {
       identifierActive: boolean
       signupStatus: SignupStatus
       signupVerificationActive: boolean
+      profileRequired: boolean
     }
     username: {
       identifierActive: boolean
@@ -245,6 +247,15 @@ export function ConnectionConfigDebug() {
                       }
                     />
                   </div>
+                  <div className="flex items-center justify-between">
+                    <span>Require on profile</span>
+                    <Pill
+                      enabled={status.attributes.email.profileRequired}
+                      onClick={() =>
+                        post({ target: "profileRequired", attribute: "email", profileRequired: !status.attributes.email.profileRequired })
+                      }
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -285,6 +296,19 @@ export function ConnectionConfigDebug() {
                       }
                     />
                   </div>
+                  <div className="flex items-center justify-between">
+                    <span>Require on profile</span>
+                    <Pill
+                      enabled={status.attributes.phoneNumber.profileRequired}
+                      onClick={() =>
+                        post({
+                          target: "profileRequired",
+                          attribute: "phone_number",
+                          profileRequired: !status.attributes.phoneNumber.profileRequired,
+                        })
+                      }
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -317,7 +341,11 @@ export function ConnectionConfigDebug() {
                     <Pill
                       enabled={status.attributes.username.profileRequired}
                       onClick={() =>
-                        post({ target: "usernameProfileRequired", profileRequired: !status.attributes.username.profileRequired })
+                        post({
+                          target: "profileRequired",
+                          attribute: "username",
+                          profileRequired: !status.attributes.username.profileRequired,
+                        })
                       }
                     />
                   </div>

@@ -273,11 +273,13 @@ export interface ConnectionConfigStatus {
       verificationMethod: "link" | "otp"
       signupStatus: SignupStatus
       signupVerificationActive: boolean
+      profileRequired: boolean
     }
     phoneNumber: {
       identifierActive: boolean
       signupStatus: SignupStatus
       signupVerificationActive: boolean
+      profileRequired: boolean
     }
     username: {
       identifierActive: boolean
@@ -336,11 +338,13 @@ function toConnectionConfigStatus(conn: RawConnection): ConnectionConfigStatus {
         verificationMethod: email.verification_method ?? "link",
         signupStatus: email.signup?.status ?? "required",
         signupVerificationActive: email.signup?.verification?.active ?? true,
+        profileRequired: email.profile_required ?? false,
       },
       phoneNumber: {
         identifierActive: phoneNumber.identifier?.active ?? false,
         signupStatus: phoneNumber.signup?.status ?? "inactive",
         signupVerificationActive: phoneNumber.signup?.verification?.active ?? false,
+        profileRequired: phoneNumber.profile_required ?? false,
       },
       username: {
         identifierActive: username.identifier?.active ?? false,
@@ -446,8 +450,11 @@ export function setConnectionSignupVerificationActive(
   }))
 }
 
-export function setConnectionUsernameProfileRequired(profileRequired: boolean): Promise<ConnectionConfigStatus> {
-  return updateConnectionAttribute("username", (cur) => ({ ...cur, profile_required: profileRequired }))
+export function setConnectionAttributeProfileRequired(
+  attribute: "email" | "phone_number" | "username",
+  profileRequired: boolean,
+): Promise<ConnectionConfigStatus> {
+  return updateConnectionAttribute(attribute, (cur) => ({ ...cur, profile_required: profileRequired }))
 }
 
 export interface ManagementUserSummary {

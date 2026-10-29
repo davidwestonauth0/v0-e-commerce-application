@@ -6,7 +6,7 @@ import {
   setConnectionEmailVerificationMethod,
   setConnectionSignupStatus,
   setConnectionSignupVerificationActive,
-  setConnectionUsernameProfileRequired,
+  setConnectionAttributeProfileRequired,
   ManagementApiError,
   type SignupStatus,
 } from "@/lib/auth0-management"
@@ -40,7 +40,7 @@ type PostBody =
   | { target: "emailVerificationMethod"; verificationMethod: "link" | "otp" }
   | { target: "signupStatus"; attribute: "email" | "phone_number" | "username"; status: SignupStatus }
   | { target: "signupVerificationActive"; attribute: "email" | "phone_number"; active: boolean }
-  | { target: "usernameProfileRequired"; profileRequired: boolean }
+  | { target: "profileRequired"; attribute: "email" | "phone_number" | "username"; profileRequired: boolean }
 
 export async function POST(request: NextRequest) {
   if (!ALLOWED) return forbidden()
@@ -68,8 +68,8 @@ export async function POST(request: NextRequest) {
       case "signupVerificationActive":
         status = await setConnectionSignupVerificationActive(body.attribute, body.active)
         break
-      case "usernameProfileRequired":
-        status = await setConnectionUsernameProfileRequired(body.profileRequired)
+      case "profileRequired":
+        status = await setConnectionAttributeProfileRequired(body.attribute, body.profileRequired)
         break
       default:
         return NextResponse.json({ error: "Unrecognized target" }, { status: 400 })

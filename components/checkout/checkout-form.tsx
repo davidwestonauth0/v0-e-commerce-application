@@ -451,7 +451,7 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
                     ) : (
                       <Mail className="h-4 w-4" />
                     )}
-                    {otpStep === "sending" ? "Sending code…" : "Verify with email code"}
+                    {otpStep === "sending" ? "Sending code…" : "Verify your email with OTP to login or register"}
                   </Button>
                 )}
               </>

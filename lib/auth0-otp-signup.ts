@@ -107,9 +107,7 @@ export async function startOtpChallenge(options: { email: string; allowSignup: b
 
 // POST /oauth/token with the passwordless OTP grant, mark the email verified
 // (OTP verification is the one flow that actually proves email ownership),
-// and return the refresh_token + sub. Shared by verifyOtpAndBridgeSession
-// (bridges immediately) and verifyOtpForCheckout (bridges later, once an
-// order actually exists — see app/api/auth/otp/checkout/bridge/route.ts).
+// and return the refresh_token + sub. Used by verifyOtpAndBridgeSession below.
 async function exchangeOtp(authSession: string, otp: string): Promise<{ refreshToken: string; sub: string | null }> {
   const clientIp = await getRequestClientIp()
   const res = await fetchTokenWithDpop(
@@ -180,16 +178,4 @@ export async function verifyOtpAndBridgeSession(options: {
   }
 
   return bridgeRefreshTokenToSessionUrl(refreshToken, options.returnTo)
-}
-
-// Verifies an OTP code during checkout, before an order (and its
-// guest_session_id) exists — proves identity and marks the email verified,
-// but defers the native-to-web session bridge until after the order is
-// placed (see app/api/auth/otp/checkout/bridge/route.ts). Returns the
-// refresh_token for the caller to hold (encrypted, short-lived) until then.
-export async function verifyOtpForCheckout(options: {
-  authSession: string
-  otp: string
-}): Promise<{ refreshToken: string; sub: string | null }> {
-  return exchangeOtp(options.authSession, options.otp)
 }

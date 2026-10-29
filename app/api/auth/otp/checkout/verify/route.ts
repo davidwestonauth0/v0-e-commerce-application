@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server"
-import { cookies } from "next/headers"
-import { verifyOtpForCheckout, OtpSignupError } from "@/lib/auth0-otp-signup"
-import { encodePendingAuth, PENDING_AUTH_COOKIE, PENDING_AUTH_MAX_AGE_SECONDS } from "@/lib/checkout/pending-auth-cookie"
+import { verifyOtpAndBridgeSession, OtpSignupError } from "@/lib/auth0-otp-signup"
 
-// Verifies a checkout email-OTP code and holds the resulting refresh_token
-// (encrypted, short-lived) for app/api/auth/otp/checkout/bridge/route.ts to
-// pick up once the order has actually been placed.
+// Verifies a checkout email-OTP code and immediately establishes a real
+// signed-in session via native-to-web SSO — same as
+// components/account/email-verification-card.tsx and the post-checkout
+// passkey/OTP upsell (guest-passkey-promotion.tsx). No guest order exists
+// yet at this point (guest_sid isn't set until submitGuestOrder runs), so
+// this returns straight to /checkout rather than routing through
+// claim-guest-order — the checkout form just re-renders as a logged-in user.
 export async function POST(request: NextRequest) {
   let body: { auth_session?: string; otp?: string }
   try {
@@ -19,20 +21,12 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const { refreshToken, sub } = await verifyOtpForCheckout({
+    const redirect_url = await verifyOtpAndBridgeSession({
       authSession: body.auth_session,
       otp: body.otp,
+      returnTo: "/checkout",
     })
-
-    const jar = await cookies()
-    jar.set(PENDING_AUTH_COOKIE, await encodePendingAuth({ refreshToken, authSub: sub }), {
-      httpOnly: true,
-      sameSite: "lax",
-      maxAge: PENDING_AUTH_MAX_AGE_SECONDS,
-      path: "/",
-    })
-
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({ redirect_url })
   } catch (err) {
     const status = err instanceof OtpSignupError && err.status ? err.status : 500
     const message = err instanceof Error ? err.message : "Failed to verify OTP"

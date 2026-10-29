@@ -6,7 +6,7 @@ import Image from "next/image"
 import Link from "next/link"
 import { startAuthentication } from "@simplewebauthn/browser"
 import type { User } from "@auth0/nextjs-auth0/types"
-import { CalendarIcon, CheckCircle2, Loader2, Mail, Store, Truck } from "lucide-react"
+import { CalendarIcon, Loader2, Mail, Store, Truck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp"
@@ -58,9 +58,6 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
   const [otpStep, setOtpStep] = useState<OtpStep>("idle")
   const [otpAuthSession, setOtpAuthSession] = useState<string | null>(null)
   const [otpCode, setOtpCode] = useState("")
-  const [verifiedEmail, setVerifiedEmail] = useState<string | null>(null)
-  // Editing the email after verifying silently invalidates it — no extra reset logic needed.
-  const isEmailVerified = otpStep === "idle" && verifiedEmail !== null && verifiedEmail === formData.email
 
   const [deliveryMethod, setDeliveryMethod] = useState<"ship" | "collect">("ship")
   const [collectionDate, setCollectionDate] = useState<Date | undefined>(undefined)
@@ -177,10 +174,10 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
     window.location.assign(await withAnonTransferToken("/auth/login?returnTo=/checkout"))
   }
 
-  // Same send-code/verify-code pattern as components/account/email-verification-card.tsx and
-  // components/checkout/guest-passkey-promotion.tsx, but verifying here only proves identity —
-  // the native-to-web session bridge is deferred until the order is actually placed (see
-  // handleSubmit's guest branch below), via /api/auth/otp/checkout/bridge.
+  // Same send-code/verify-code pattern as components/account/email-verification-card.tsx —
+  // verifying here immediately establishes a real signed-in session via native-to-web SSO
+  // (same as that card and the post-checkout passkey/OTP upsell), redirecting back to this
+  // page as a logged-in user rather than just proving identity for later.
   async function sendOtpCode() {
     if (!formData.email) {
       toast.error("Please enter your email address")
@@ -217,13 +214,13 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ auth_session: otpAuthSession, otp: otpCode }),
       })
-      const body = (await res.json()) as { ok?: boolean; error?: string }
-      if (!res.ok || !body.ok) {
+      const body = (await res.json()) as { redirect_url?: string; error?: string }
+      if (!res.ok || !body.redirect_url) {
         throw new Error(body.error ?? `Verification failed (${res.status})`)
       }
-      setVerifiedEmail(formData.email)
-      setOtpStep("idle")
-      setOtpCode("")
+      // Native-to-web SSO — establishes the real session; the browser lands back on
+      // /checkout already signed in (cart survives, it's in localStorage).
+      window.location.assign(await withAnonTransferToken(body.redirect_url))
     } catch (err) {
       setOtpStep("sent")
       toast.error(err instanceof Error ? err.message : "Could not verify code")
@@ -285,23 +282,6 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
         })
         if (result.ok) {
           clearCart()
-          if (isEmailVerified) {
-            try {
-              const bridgeRes = await fetch("/api/auth/otp/checkout/bridge", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ order_number: result.order_number }),
-              })
-              const bridgeBody = (await bridgeRes.json()) as { redirect_url?: string; error?: string }
-              if (bridgeRes.ok && bridgeBody.redirect_url) {
-                window.location.assign(await withAnonTransferToken(bridgeBody.redirect_url))
-                return
-              }
-            } catch {
-              // Fall through to the guest confirmation page below — the order is already
-              // placed either way, so a bridge failure must never block the confirmation.
-            }
-          }
           router.push(buildGuestConfirmationUrl(result.order_number, formData.email))
           return
         }
@@ -414,12 +394,7 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
 
             {!isLoggedIn && (
               <>
-                {isEmailVerified ? (
-                  <p className="flex items-center gap-1.5 text-sm text-green-700 dark:text-green-400">
-                    <CheckCircle2 className="h-4 w-4" />
-                    Email verified
-                  </p>
-                ) : otpStep === "sent" || otpStep === "verifying" ? (
+                {otpStep === "sent" || otpStep === "verifying" ? (
                   <div className="flex flex-col gap-3">
                     <p className="text-sm text-muted-foreground">
                       Enter the code we sent to <span className="font-medium text-foreground">{formData.email}</span>

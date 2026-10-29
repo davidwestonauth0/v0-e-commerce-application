@@ -92,7 +92,9 @@ export function GuestPasskeyPromotion({ email, name, orderNumber }: GuestPasskey
       const res = await fetch("/api/auth/otp/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email }),
+        // Post-checkout account creation — an unrecognized email becomes a
+        // new account, same as the passkey path above.
+        body: JSON.stringify({ email, allow_signup: true }),
       })
       const body = (await res.json()) as { data?: { auth_session: string }; error?: string }
       if (!res.ok || !body.data) {

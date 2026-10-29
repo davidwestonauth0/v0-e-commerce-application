@@ -191,7 +191,10 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
       const res = await fetch("/api/auth/otp/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: formData.email }),
+        // Guest checkout — same as the post-checkout passkey/OTP upsell
+        // (guest-passkey-promotion.tsx): an unrecognized email becomes a new
+        // account.
+        body: JSON.stringify({ email: formData.email, allow_signup: true }),
       })
       const body = (await res.json()) as { data?: { auth_session: string }; error?: string }
       if (!res.ok || !body.data) {

@@ -30,15 +30,24 @@ function getConnection(): string {
   return process.env.AUTH0_DB_CONNECTION || "Username-Password-Authentication"
 }
 
-// POST /otp/challenge — sends a one-time code to the guest's email.
-export async function startOtpChallenge(options: { email: string }): Promise<{ authSession: string }> {
+// POST /otp/challenge — sends a one-time code to the given email.
+//
+// allow_signup controls whether Auth0 creates an account if the email has
+// none yet (https://auth0.com/docs/authenticate/database-connections/auth-api-passwordless-db-connections#parameters).
+// Callers must choose deliberately: checkout (and the post-checkout
+// passkey/OTP account-creation upsert) wants signup — same as the passkey
+// path there, an unrecognized guest email becomes a new account. The
+// account page's own "verify your email" card must NOT allow signup — it's
+// proving ownership of the ALREADY-logged-in user's own email, and silently
+// creating a second, unrelated account for that address would be wrong.
+export async function startOtpChallenge(options: { email: string; allowSignup: boolean }): Promise<{ authSession: string }> {
   const url = `https://${getDomain()}/otp/challenge`
   const body = {
     client_id: getClientId(),
     client_secret: process.env.AUTH0_CLIENT_SECRET ?? "",
     connection: getConnection(),
     email: options.email,
-    allow_signup: "true",
+    allow_signup: options.allowSignup ? "true" : "false",
   }
   console.log("[otp/challenge] POST", url, "body:", JSON.stringify({ ...body, client_secret: body.client_secret ? "<set>" : "<unset>" }))
 

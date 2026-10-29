@@ -23,7 +23,9 @@ export function EmailVerificationCard({ email }: EmailVerificationCardProps) {
       const res = await fetch("/api/auth/otp/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email }),
+        // This proves the already-signed-in user's own email — never create
+        // a separate account for it.
+        body: JSON.stringify({ email, allow_signup: false }),
       })
       const body = (await res.json()) as { data?: { auth_session: string }; error?: string }
       if (!res.ok || !body.data) {

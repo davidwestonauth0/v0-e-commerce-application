@@ -248,6 +248,133 @@ export async function setPhoneProviderDisabled(providerId: string, disabled: boo
   }
 }
 
+// --- Debug widget: toggle the database connection's identifier attributes
+// and authentication methods ---
+// Backs components/store/connection-config-debug.tsx. Deliberately does NOT
+// expose password complexity/policy — that's a separate concern and would
+// overcrowd this widget; it only controls which identifiers (email/phone/
+// username) are active and which auth methods (password/passkey) are
+// enabled on the connection.
+
+export interface ConnectionConfigStatus {
+  connectionId: string
+  name: string
+  authMethods: {
+    passwordEnabled: boolean
+    passkeyEnabled: boolean
+  }
+  attributes: {
+    emailActive: boolean
+    phoneActive: boolean
+    usernameActive: boolean
+  }
+}
+
+interface RawConnection {
+  id: string
+  name: string
+  options: Record<string, any>
+}
+
+async function getDbConnection(): Promise<RawConnection> {
+  const token = await getManagementApiToken()
+  const domain = getCanonicalDomain()
+  const name = process.env.AUTH0_DB_CONNECTION || "Username-Password-Authentication"
+
+  const url = new URL(`https://${domain}/api/v2/connections`)
+  url.searchParams.set("name", name)
+
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } })
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { message?: string; error?: string }
+    throw new ManagementApiError(
+      err.message ?? err.error ?? `Failed to get connection (${res.status})`,
+      res.status,
+    )
+  }
+  const data = (await res.json()) as Array<{ id: string; name: string; options?: Record<string, any> }>
+  const conn = data[0]
+  if (!conn) throw new ManagementApiError(`Connection "${name}" not found`)
+  return { id: conn.id, name: conn.name, options: conn.options ?? {} }
+}
+
+function toConnectionConfigStatus(conn: RawConnection): ConnectionConfigStatus {
+  const authenticationMethods = conn.options.authentication_methods ?? {}
+  const attributes = conn.options.attributes ?? {}
+  return {
+    connectionId: conn.id,
+    name: conn.name,
+    authMethods: {
+      passwordEnabled: authenticationMethods.password?.enabled ?? true,
+      passkeyEnabled: authenticationMethods.passkey?.enabled ?? false,
+    },
+    attributes: {
+      emailActive: attributes.email?.identifier?.active ?? true,
+      phoneActive: attributes.phone_number?.identifier?.active ?? false,
+      usernameActive: attributes.username?.identifier?.active ?? false,
+    },
+  }
+}
+
+export async function getConnectionConfigStatus(): Promise<ConnectionConfigStatus> {
+  return toConnectionConfigStatus(await getDbConnection())
+}
+
+async function patchConnectionOptions(connectionId: string, options: Record<string, any>): Promise<void> {
+  const token = await getManagementApiToken()
+  const domain = getCanonicalDomain()
+
+  const res = await fetch(`https://${domain}/api/v2/connections/${encodeURIComponent(connectionId)}`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ options }),
+  })
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { message?: string; error?: string }
+    throw new ManagementApiError(
+      err.message ?? err.error ?? `Failed to update connection (${res.status})`,
+      res.status,
+    )
+  }
+}
+
+// Options is replaced wholesale by the PATCH, not deep-merged by Auth0 — so
+// every setter here re-fetches the connection first and spreads the one
+// nested field it's changing back into the full options object, rather than
+// sending a bare `{ authentication_methods: { password: { enabled } } }`
+// that would silently wipe out passkey_options, attributes, etc.
+export async function setConnectionAuthMethodEnabled(
+  method: "password" | "passkey",
+  enabled: boolean,
+): Promise<ConnectionConfigStatus> {
+  const conn = await getDbConnection()
+  const authentication_methods = {
+    ...(conn.options.authentication_methods ?? {}),
+    [method]: { ...(conn.options.authentication_methods?.[method] ?? {}), enabled },
+  }
+  await patchConnectionOptions(conn.id, { ...conn.options, authentication_methods })
+  return toConnectionConfigStatus({ ...conn, options: { ...conn.options, authentication_methods } })
+}
+
+export async function setConnectionAttributeIdentifierActive(
+  attribute: "email" | "phone_number" | "username",
+  active: boolean,
+): Promise<ConnectionConfigStatus> {
+  const conn = await getDbConnection()
+  const attributes = {
+    ...(conn.options.attributes ?? {}),
+    [attribute]: {
+      ...(conn.options.attributes?.[attribute] ?? {}),
+      identifier: { ...(conn.options.attributes?.[attribute]?.identifier ?? {}), active },
+    },
+  }
+  await patchConnectionOptions(conn.id, { ...conn.options, attributes })
+  return toConnectionConfigStatus({ ...conn, options: { ...conn.options, attributes } })
+}
+
 export interface ManagementUserSummary {
   user_id: string
   email: string

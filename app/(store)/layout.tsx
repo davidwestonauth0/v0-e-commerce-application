@@ -10,6 +10,7 @@ import { AnonymousSessionCleanup } from "@/components/store/anonymous-session-cl
 import { GuestSessionDebug } from "@/components/store/guest-session-debug"
 import { AuthenticatedSessionDebug } from "@/components/store/authenticated-session-debug"
 import { ProviderToggleDebug } from "@/components/store/provider-toggle-debug"
+import { ConnectionConfigDebug } from "@/components/store/connection-config-debug"
 import { ImpersonationBanner } from "@/components/admin/impersonation-banner"
 import { LOCALE_COOKIE, isSupportedLocale, resolveLocaleFromAcceptLanguage } from "@/lib/i18n"
 
@@ -36,6 +37,7 @@ export default async function StoreLayout({
       <GuestSessionDebug isAuthenticated={Boolean(user)} />
       <AuthenticatedSessionDebug isAuthenticated={Boolean(user)} />
       <ProviderToggleDebug />
+      <ConnectionConfigDebug />
       <div className="flex min-h-screen flex-col">
         {actingAs && (
           <ImpersonationBanner

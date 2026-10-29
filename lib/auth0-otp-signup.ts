@@ -74,27 +74,18 @@ export async function startOtpChallenge(options: { email: string }): Promise<{ a
   return { authSession: data.auth_session }
 }
 
-// POST /oauth/token with the passwordless OTP grant, then bridges the
-// resulting refresh_token into a real nextjs-auth0 session URL.
-//
-// Runs the Management API updates (mark email verified, sync guest name/
-// address) BEFORE returning the session-transfer redirect — not after, in
-// claim-guest-order. The tenant's Post-Login Action reads user_metadata at
-// token-issuance time, so writing it after the session-transfer round trip
-// has already minted the fresh token means that token misses it until the
-// next login.
-export async function verifyOtpAndBridgeSession(options: {
-  authSession: string
-  otp: string
-  returnTo: string
-  guestSid?: string
-}): Promise<string> {
+// POST /oauth/token with the passwordless OTP grant, mark the email verified
+// (OTP verification is the one flow that actually proves email ownership),
+// and return the refresh_token + sub. Shared by verifyOtpAndBridgeSession
+// (bridges immediately) and verifyOtpForCheckout (bridges later, once an
+// order actually exists — see app/api/auth/otp/checkout/bridge/route.ts).
+async function exchangeOtp(authSession: string, otp: string): Promise<{ refreshToken: string; sub: string | null }> {
   const res = await fetchTokenWithDpop(`https://${getDomain()}/oauth/token`, {
     grant_type: "http://auth0.com/oauth/grant-type/passwordless/otp",
     client_id: getClientId(),
     client_secret: process.env.AUTH0_CLIENT_SECRET ?? "",
-    auth_session: options.authSession,
-    otp: options.otp,
+    auth_session: authSession,
+    otp,
     scope: "openid profile email offline_access",
   })
 
@@ -111,22 +102,55 @@ export async function verifyOtpAndBridgeSession(options: {
     throw new OtpSignupError("OTP verification did not return a refresh_token")
   }
 
-  // OTP verification is the one flow that actually proves email ownership —
-  // mark it regardless of whether this is a guest signup or the account
-  // page's standalone "verify your email" card, since both call this.
+  let sub: string | null = null
   if (tokens.id_token) {
     try {
       const claims = decodeJwt(tokens.id_token) as { sub?: string }
-      if (claims.sub) {
-        await markEmailVerified(claims.sub)
-        if (options.guestSid) {
-          await syncGuestProfileToAuth0(options.guestSid, claims.sub)
-        }
+      sub = claims.sub ?? null
+      if (sub) {
+        await markEmailVerified(sub)
       }
+    } catch (err) {
+      console.error("[otp-signup] failed to decode id_token / mark email verified:", err)
+    }
+  }
+
+  return { refreshToken: tokens.refresh_token, sub }
+}
+
+// Runs the Management API updates (mark email verified, sync guest name/
+// address) BEFORE returning the session-transfer redirect — not after, in
+// claim-guest-order. The tenant's Post-Login Action reads user_metadata at
+// token-issuance time, so writing it after the session-transfer round trip
+// has already minted the fresh token means that token misses it until the
+// next login.
+export async function verifyOtpAndBridgeSession(options: {
+  authSession: string
+  otp: string
+  returnTo: string
+  guestSid?: string
+}): Promise<string> {
+  const { refreshToken, sub } = await exchangeOtp(options.authSession, options.otp)
+
+  if (sub && options.guestSid) {
+    try {
+      await syncGuestProfileToAuth0(options.guestSid, sub)
     } catch (err) {
       console.error("[otp-signup] failed to sync profile to Auth0:", err)
     }
   }
 
-  return bridgeRefreshTokenToSessionUrl(tokens.refresh_token, options.returnTo)
+  return bridgeRefreshTokenToSessionUrl(refreshToken, options.returnTo)
+}
+
+// Verifies an OTP code during checkout, before an order (and its
+// guest_session_id) exists — proves identity and marks the email verified,
+// but defers the native-to-web session bridge until after the order is
+// placed (see app/api/auth/otp/checkout/bridge/route.ts). Returns the
+// refresh_token for the caller to hold (encrypted, short-lived) until then.
+export async function verifyOtpForCheckout(options: {
+  authSession: string
+  otp: string
+}): Promise<{ refreshToken: string; sub: string | null }> {
+  return exchangeOtp(options.authSession, options.otp)
 }

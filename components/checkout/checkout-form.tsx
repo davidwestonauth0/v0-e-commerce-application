@@ -6,9 +6,10 @@ import Image from "next/image"
 import Link from "next/link"
 import { startAuthentication } from "@simplewebauthn/browser"
 import type { User } from "@auth0/nextjs-auth0/types"
-import { CalendarIcon, Store, Truck } from "lucide-react"
+import { CalendarIcon, CheckCircle2, Loader2, Mail, Store, Truck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp"
 import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
 import { Calendar } from "@/components/ui/calendar"
@@ -52,6 +53,14 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
     postal_code: initial.postal_code,
     country: initial.country,
   })
+
+  type OtpStep = "idle" | "sending" | "sent" | "verifying"
+  const [otpStep, setOtpStep] = useState<OtpStep>("idle")
+  const [otpAuthSession, setOtpAuthSession] = useState<string | null>(null)
+  const [otpCode, setOtpCode] = useState("")
+  const [verifiedEmail, setVerifiedEmail] = useState<string | null>(null)
+  // Editing the email after verifying silently invalidates it — no extra reset logic needed.
+  const isEmailVerified = otpStep === "idle" && verifiedEmail !== null && verifiedEmail === formData.email
 
   const [deliveryMethod, setDeliveryMethod] = useState<"ship" | "collect">("ship")
   const [collectionDate, setCollectionDate] = useState<Date | undefined>(undefined)
@@ -168,6 +177,56 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
     window.location.assign(await withAnonTransferToken("/auth/login?returnTo=/checkout"))
   }
 
+  // Same send-code/verify-code pattern as components/account/email-verification-card.tsx and
+  // components/checkout/guest-passkey-promotion.tsx, but verifying here only proves identity —
+  // the native-to-web session bridge is deferred until the order is actually placed (see
+  // handleSubmit's guest branch below), via /api/auth/otp/checkout/bridge.
+  async function sendOtpCode() {
+    if (!formData.email) {
+      toast.error("Please enter your email address")
+      return
+    }
+    setOtpStep("sending")
+    try {
+      const res = await fetch("/api/auth/otp/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: formData.email }),
+      })
+      const body = (await res.json()) as { data?: { auth_session: string }; error?: string }
+      if (!res.ok || !body.data) {
+        throw new Error(body.error ?? `Could not send code (${res.status})`)
+      }
+      setOtpAuthSession(body.data.auth_session)
+      setOtpStep("sent")
+    } catch (err) {
+      setOtpStep("idle")
+      toast.error(err instanceof Error ? err.message : "Could not send verification code")
+    }
+  }
+
+  async function verifyOtpCode() {
+    if (!otpAuthSession || otpCode.length !== 6) return
+    setOtpStep("verifying")
+    try {
+      const res = await fetch("/api/auth/otp/checkout/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ auth_session: otpAuthSession, otp: otpCode }),
+      })
+      const body = (await res.json()) as { ok?: boolean; error?: string }
+      if (!res.ok || !body.ok) {
+        throw new Error(body.error ?? `Verification failed (${res.status})`)
+      }
+      setVerifiedEmail(formData.email)
+      setOtpStep("idle")
+      setOtpCode("")
+    } catch (err) {
+      setOtpStep("sent")
+      toast.error(err instanceof Error ? err.message : "Could not verify code")
+    }
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
 
@@ -223,6 +282,23 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
         })
         if (result.ok) {
           clearCart()
+          if (isEmailVerified) {
+            try {
+              const bridgeRes = await fetch("/api/auth/otp/checkout/bridge", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ order_number: result.order_number }),
+              })
+              const bridgeBody = (await bridgeRes.json()) as { redirect_url?: string; error?: string }
+              if (bridgeRes.ok && bridgeBody.redirect_url) {
+                window.location.assign(await withAnonTransferToken(bridgeBody.redirect_url))
+                return
+              }
+            } catch {
+              // Fall through to the guest confirmation page below — the order is already
+              // placed either way, so a bridge failure must never block the confirmation.
+            }
+          }
           router.push(buildGuestConfirmationUrl(result.order_number, formData.email))
           return
         }
@@ -332,6 +408,76 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
                 </p>
               )}
             </Field>
+
+            {!isLoggedIn && (
+              <>
+                {isEmailVerified ? (
+                  <p className="flex items-center gap-1.5 text-sm text-green-700 dark:text-green-400">
+                    <CheckCircle2 className="h-4 w-4" />
+                    Email verified
+                  </p>
+                ) : otpStep === "sent" || otpStep === "verifying" ? (
+                  <div className="flex flex-col gap-3">
+                    <p className="text-sm text-muted-foreground">
+                      Enter the code we sent to <span className="font-medium text-foreground">{formData.email}</span>
+                    </p>
+                    <InputOTP
+                      maxLength={6}
+                      value={otpCode}
+                      onChange={setOtpCode}
+                      disabled={otpStep === "verifying"}
+                    >
+                      <InputOTPGroup>
+                        <InputOTPSlot index={0} />
+                        <InputOTPSlot index={1} />
+                        <InputOTPSlot index={2} />
+                        <InputOTPSlot index={3} />
+                        <InputOTPSlot index={4} />
+                        <InputOTPSlot index={5} />
+                      </InputOTPGroup>
+                    </InputOTP>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        onClick={verifyOtpCode}
+                        disabled={otpCode.length !== 6 || otpStep === "verifying"}
+                        size="sm"
+                      >
+                        {otpStep === "verifying" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Verify"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setOtpStep("idle")
+                          setOtpCode("")
+                        }}
+                        disabled={otpStep === "verifying"}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={sendOtpCode}
+                    disabled={otpStep === "sending"}
+                    className="gap-2"
+                  >
+                    {otpStep === "sending" ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Mail className="h-4 w-4" />
+                    )}
+                    {otpStep === "sending" ? "Sending code…" : "Verify with email code"}
+                  </Button>
+                )}
+              </>
+            )}
           </div>
 
           <div className="space-y-4">

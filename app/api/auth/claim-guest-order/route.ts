@@ -20,6 +20,12 @@ export async function GET(request: NextRequest) {
   // fall back to the cookie in case the URL param was not set.
   const guestSid = request.nextUrl.searchParams.get("sid") ?? jar.get("guest_sid")?.value
 
+  // Lets the checkout-page OTP bridge land the user back on their own order
+  // confirmation page instead of the default /account destination — only
+  // honored when it's a same-origin relative path, never an absolute URL.
+  const redirectTo = request.nextUrl.searchParams.get("redirectTo")
+  const destination = redirectTo && redirectTo.startsWith("/") ? redirectTo : "/account?guest_claimed=1"
+
   if (guestSid) {
     jar.delete("guest_sid")
     try {
@@ -83,5 +89,5 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  return NextResponse.redirect(new URL("/account?guest_claimed=1", request.nextUrl.origin))
+  return NextResponse.redirect(new URL(destination, request.nextUrl.origin))
 }

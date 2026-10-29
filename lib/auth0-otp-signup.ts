@@ -1,10 +1,22 @@
 import "server-only"
+import { headers } from "next/headers"
 import { decodeJwt } from "jose"
 import { getDomain } from "@/lib/auth0"
 import { fetchTokenWithDpop } from "@/lib/dpop"
 import { bridgeRefreshTokenToSessionUrl } from "@/lib/auth0-session-bridge"
 import { markEmailVerified } from "@/lib/auth0-management"
 import { syncGuestProfileToAuth0 } from "@/lib/guest-orders"
+
+// Same header-precedence reasoning as lib/admin/impersonation.ts's
+// getAdminClientIp(): Vercel sets x-forwarded-for to the real client IP
+// directly, but x-vercel-forwarded-for is authoritative if anything else
+// sits in front of Vercel and overwrites x-forwarded-for.
+async function getRequestClientIp(): Promise<string | null> {
+  const h = await headers()
+  const raw =
+    h.get("x-vercel-forwarded-for") ?? h.get("x-forwarded-for") ?? h.get("x-real-ip")
+  return raw?.split(",")[0]?.trim() || null
+}
 
 // Early-access flow: verifies a guest's email via a one-time code against
 // the *same* database connection normal signups use (not a dedicated
@@ -49,11 +61,21 @@ export async function startOtpChallenge(options: { email: string; allowSignup: b
     email: options.email,
     allow_signup: options.allowSignup ? "true" : "false",
   }
-  console.log("[otp/challenge] POST", url, "body:", JSON.stringify({ ...body, client_secret: body.client_secret ? "<set>" : "<unset>" }))
+  const clientIp = await getRequestClientIp()
+  console.log("[otp/challenge] POST", url, "body:", JSON.stringify({ ...body, client_secret: body.client_secret ? "<set>" : "<unset>" }), "clientIp:", clientIp)
 
   const res = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      // This call is server-to-server (this app's backend, not the user's
+      // browser) — without forwarding the real IP, Auth0 attributes the
+      // request (rate limiting, tenant logs) to our server's own outbound
+      // IP instead of the actual end user, same issue
+      // lib/admin/impersonation.ts's auth0-forwarded-for usage addresses
+      // for the session-transfer exchange.
+      ...(clientIp ? { "auth0-forwarded-for": clientIp } : {}),
+    },
     body: JSON.stringify(body),
   })
 

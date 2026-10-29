@@ -63,6 +63,7 @@ export async function startOtpChallenge(options: { email: string; allowSignup: b
   }
   const clientIp = await getRequestClientIp()
   console.log("[otp/challenge] POST", url, "body:", JSON.stringify({ ...body, client_secret: body.client_secret ? "<set>" : "<unset>" }), "clientIp:", clientIp)
+  console.log("[otp/challenge] allow_signup value being sent:", body.allow_signup, "(requested allowSignup:", options.allowSignup, ")")
 
   const res = await fetch(url, {
     method: "POST",
@@ -80,7 +81,7 @@ export async function startOtpChallenge(options: { email: string; allowSignup: b
   })
 
   const responseText = await res.text()
-  console.log("[otp/challenge] response status:", res.status)
+  console.log("[otp/challenge] response status:", res.status, "body:", responseText)
 
   const parsed: Record<string, unknown> = (() => {
     try {
@@ -110,31 +111,54 @@ export async function startOtpChallenge(options: { email: string; allowSignup: b
 // and return the refresh_token + sub. Used by verifyOtpAndBridgeSession below.
 async function exchangeOtp(authSession: string, otp: string): Promise<{ refreshToken: string; sub: string | null }> {
   const clientIp = await getRequestClientIp()
+  const requestBody = {
+    grant_type: "http://auth0.com/oauth/grant-type/passwordless/otp",
+    client_id: getClientId(),
+    client_secret: process.env.AUTH0_CLIENT_SECRET ?? "",
+    auth_session: authSession,
+    otp,
+    scope: "openid profile email offline_access",
+  }
+  console.log(
+    "[oauth/token] POST passwordless/otp exchange, body:",
+    JSON.stringify({ ...requestBody, client_secret: requestBody.client_secret ? "<set>" : "<unset>" }),
+    "clientIp:",
+    clientIp,
+  )
+
   const res = await fetchTokenWithDpop(
     `https://${getDomain()}/oauth/token`,
-    {
-      grant_type: "http://auth0.com/oauth/grant-type/passwordless/otp",
-      client_id: getClientId(),
-      client_secret: process.env.AUTH0_CLIENT_SECRET ?? "",
-      auth_session: authSession,
-      otp,
-      scope: "openid profile email offline_access",
-    },
+    requestBody,
     // Same reasoning as startOtpChallenge's auth0-forwarded-for — this is
     // also a server-to-server call, so without it Auth0 attributes the
     // token exchange to our server's IP, not the actual end user.
     clientIp ? { "auth0-forwarded-for": clientIp } : undefined,
   )
 
+  const responseText = await res.text()
+  // Note: a 400 invalid_request here is ALSO what Auth0 returns for a
+  // blocked implicit-signup intent (allow_signup rejected server-side) —
+  // it looks identical to a wrong/expired OTP code. error_description is
+  // the only way to tell them apart; logged here in full so that's visible.
+  console.log("[oauth/token] response status:", res.status, "body:", responseText)
+
+  const parsed: Record<string, unknown> = (() => {
+    try {
+      return responseText ? (JSON.parse(responseText) as Record<string, unknown>) : {}
+    } catch {
+      return {}
+    }
+  })()
+
   if (!res.ok) {
-    const err = (await res.json().catch(() => ({}))) as { error?: string; error_description?: string }
+    const err = parsed as { error?: string; error_description?: string }
     throw new OtpSignupError(
       err.error_description ?? err.error ?? `OTP verification failed (${res.status})`,
       res.status,
     )
   }
 
-  const tokens = (await res.json()) as { refresh_token?: string; id_token?: string }
+  const tokens = parsed as { refresh_token?: string; id_token?: string }
   if (!tokens.refresh_token) {
     throw new OtpSignupError("OTP verification did not return a refresh_token")
   }

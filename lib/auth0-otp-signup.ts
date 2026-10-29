@@ -111,14 +111,22 @@ export async function startOtpChallenge(options: { email: string; allowSignup: b
 // (bridges immediately) and verifyOtpForCheckout (bridges later, once an
 // order actually exists — see app/api/auth/otp/checkout/bridge/route.ts).
 async function exchangeOtp(authSession: string, otp: string): Promise<{ refreshToken: string; sub: string | null }> {
-  const res = await fetchTokenWithDpop(`https://${getDomain()}/oauth/token`, {
-    grant_type: "http://auth0.com/oauth/grant-type/passwordless/otp",
-    client_id: getClientId(),
-    client_secret: process.env.AUTH0_CLIENT_SECRET ?? "",
-    auth_session: authSession,
-    otp,
-    scope: "openid profile email offline_access",
-  })
+  const clientIp = await getRequestClientIp()
+  const res = await fetchTokenWithDpop(
+    `https://${getDomain()}/oauth/token`,
+    {
+      grant_type: "http://auth0.com/oauth/grant-type/passwordless/otp",
+      client_id: getClientId(),
+      client_secret: process.env.AUTH0_CLIENT_SECRET ?? "",
+      auth_session: authSession,
+      otp,
+      scope: "openid profile email offline_access",
+    },
+    // Same reasoning as startOtpChallenge's auth0-forwarded-for — this is
+    // also a server-to-server call, so without it Auth0 attributes the
+    // token exchange to our server's IP, not the actual end user.
+    clientIp ? { "auth0-forwarded-for": clientIp } : undefined,
+  )
 
   if (!res.ok) {
     const err = (await res.json().catch(() => ({}))) as { error?: string; error_description?: string }

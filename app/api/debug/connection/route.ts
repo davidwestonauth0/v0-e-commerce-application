@@ -2,14 +2,20 @@ import { NextRequest, NextResponse } from "next/server"
 import {
   getConnectionConfigStatus,
   setConnectionAuthMethodEnabled,
-  setConnectionAttributeIdentifierActive,
+  setConnectionIdentifierActive,
+  setConnectionEmailVerificationMethod,
+  setConnectionSignupStatus,
+  setConnectionSignupVerificationActive,
+  setConnectionUsernameProfileRequired,
   ManagementApiError,
+  type SignupStatus,
 } from "@/lib/auth0-management"
 
 // Backs ConnectionConfigDebug — flips which identifier attributes
-// (email/phone/username) and authentication methods (password/passkey) are
-// active on the database connection via the Management API. Tenant-wide,
-// not user-scoped — same gating as app/api/debug/providers/route.ts.
+// (email/phone/username) and authentication methods (password/passkey/
+// email_otp/phone_otp) are active on the database connection via the
+// Management API. Tenant-wide, not user-scoped — same gating as
+// app/api/debug/providers/route.ts.
 const ALLOWED = process.env.NEXT_PUBLIC_SHOW_DEBUG_WIDGETS !== "false"
 
 function forbidden() {
@@ -28,25 +34,45 @@ export async function GET() {
   }
 }
 
+type PostBody =
+  | { target: "authMethod"; method: "password" | "passkey" | "email_otp" | "phone_otp"; enabled: boolean }
+  | { target: "identifierActive"; attribute: "email" | "phone_number" | "username"; active: boolean }
+  | { target: "emailVerificationMethod"; verificationMethod: "link" | "otp" }
+  | { target: "signupStatus"; attribute: "email" | "phone_number" | "username"; status: SignupStatus }
+  | { target: "signupVerificationActive"; attribute: "email" | "phone_number"; active: boolean }
+  | { target: "usernameProfileRequired"; profileRequired: boolean }
+
 export async function POST(request: NextRequest) {
   if (!ALLOWED) return forbidden()
 
-  const body = (await request.json().catch(() => null)) as
-    | { target: "authMethod"; method: "password" | "passkey"; enabled: boolean }
-    | { target: "attribute"; attribute: "email" | "phone_number" | "username"; active: boolean }
-    | null
+  const body = (await request.json().catch(() => null)) as PostBody | null
   if (!body || !("target" in body)) {
     return NextResponse.json({ error: "target is required" }, { status: 400 })
   }
 
   try {
     let status
-    if (body.target === "authMethod") {
-      status = await setConnectionAuthMethodEnabled(body.method, body.enabled)
-    } else if (body.target === "attribute") {
-      status = await setConnectionAttributeIdentifierActive(body.attribute, body.active)
-    } else {
-      return NextResponse.json({ error: "target must be 'authMethod' or 'attribute'" }, { status: 400 })
+    switch (body.target) {
+      case "authMethod":
+        status = await setConnectionAuthMethodEnabled(body.method, body.enabled)
+        break
+      case "identifierActive":
+        status = await setConnectionIdentifierActive(body.attribute, body.active)
+        break
+      case "emailVerificationMethod":
+        status = await setConnectionEmailVerificationMethod(body.verificationMethod)
+        break
+      case "signupStatus":
+        status = await setConnectionSignupStatus(body.attribute, body.status)
+        break
+      case "signupVerificationActive":
+        status = await setConnectionSignupVerificationActive(body.attribute, body.active)
+        break
+      case "usernameProfileRequired":
+        status = await setConnectionUsernameProfileRequired(body.profileRequired)
+        break
+      default:
+        return NextResponse.json({ error: "Unrecognized target" }, { status: 400 })
     }
     return NextResponse.json({ status, error: null })
   } catch (err) {

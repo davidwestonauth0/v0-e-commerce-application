@@ -252,9 +252,11 @@ export async function setPhoneProviderDisabled(providerId: string, disabled: boo
 // and authentication methods ---
 // Backs components/store/connection-config-debug.tsx. Deliberately does NOT
 // expose password complexity/policy — that's a separate concern and would
-// overcrowd this widget; it only controls which identifiers (email/phone/
-// username) are active and which auth methods (password/passkey) are
-// enabled on the connection.
+// overcrowd this widget. Field shapes below match the exact Management API
+// schema for options.attributes / options.authentication_methods
+// (https://auth0.com/docs/api/management/v2/connections/patch-connections-by-id).
+
+export type SignupStatus = "required" | "optional" | "inactive"
 
 export interface ConnectionConfigStatus {
   connectionId: string
@@ -262,11 +264,26 @@ export interface ConnectionConfigStatus {
   authMethods: {
     passwordEnabled: boolean
     passkeyEnabled: boolean
+    emailOtpEnabled: boolean
+    phoneOtpEnabled: boolean
   }
   attributes: {
-    emailActive: boolean
-    phoneActive: boolean
-    usernameActive: boolean
+    email: {
+      identifierActive: boolean
+      verificationMethod: "link" | "otp"
+      signupStatus: SignupStatus
+      signupVerificationActive: boolean
+    }
+    phoneNumber: {
+      identifierActive: boolean
+      signupStatus: SignupStatus
+      signupVerificationActive: boolean
+    }
+    username: {
+      identifierActive: boolean
+      signupStatus: SignupStatus
+      profileRequired: boolean
+    }
   }
 }
 
@@ -301,17 +318,35 @@ async function getDbConnection(): Promise<RawConnection> {
 function toConnectionConfigStatus(conn: RawConnection): ConnectionConfigStatus {
   const authenticationMethods = conn.options.authentication_methods ?? {}
   const attributes = conn.options.attributes ?? {}
+  const email = attributes.email ?? {}
+  const phoneNumber = attributes.phone_number ?? {}
+  const username = attributes.username ?? {}
   return {
     connectionId: conn.id,
     name: conn.name,
     authMethods: {
       passwordEnabled: authenticationMethods.password?.enabled ?? true,
       passkeyEnabled: authenticationMethods.passkey?.enabled ?? false,
+      emailOtpEnabled: authenticationMethods.email_otp?.enabled ?? false,
+      phoneOtpEnabled: authenticationMethods.phone_otp?.enabled ?? false,
     },
     attributes: {
-      emailActive: attributes.email?.identifier?.active ?? true,
-      phoneActive: attributes.phone_number?.identifier?.active ?? false,
-      usernameActive: attributes.username?.identifier?.active ?? false,
+      email: {
+        identifierActive: email.identifier?.active ?? true,
+        verificationMethod: email.verification_method ?? "link",
+        signupStatus: email.signup?.status ?? "required",
+        signupVerificationActive: email.signup?.verification?.active ?? true,
+      },
+      phoneNumber: {
+        identifierActive: phoneNumber.identifier?.active ?? false,
+        signupStatus: phoneNumber.signup?.status ?? "inactive",
+        signupVerificationActive: phoneNumber.signup?.verification?.active ?? false,
+      },
+      username: {
+        identifierActive: username.identifier?.active ?? false,
+        signupStatus: username.signup?.status ?? "inactive",
+        profileRequired: username.profile_required ?? false,
+      },
     },
   }
 }
@@ -346,33 +381,73 @@ async function patchConnectionOptions(connectionId: string, options: Record<stri
 // nested field it's changing back into the full options object, rather than
 // sending a bare `{ authentication_methods: { password: { enabled } } }`
 // that would silently wipe out passkey_options, attributes, etc.
-export async function setConnectionAuthMethodEnabled(
-  method: "password" | "passkey",
-  enabled: boolean,
+async function updateConnectionAuthMethod(
+  method: "password" | "passkey" | "email_otp" | "phone_otp",
+  updater: (current: Record<string, any>) => Record<string, any>,
 ): Promise<ConnectionConfigStatus> {
   const conn = await getDbConnection()
-  const authentication_methods = {
-    ...(conn.options.authentication_methods ?? {}),
-    [method]: { ...(conn.options.authentication_methods?.[method] ?? {}), enabled },
-  }
+  const current = conn.options.authentication_methods?.[method] ?? {}
+  const authentication_methods = { ...(conn.options.authentication_methods ?? {}), [method]: updater(current) }
   await patchConnectionOptions(conn.id, { ...conn.options, authentication_methods })
   return toConnectionConfigStatus({ ...conn, options: { ...conn.options, authentication_methods } })
 }
 
-export async function setConnectionAttributeIdentifierActive(
+async function updateConnectionAttribute(
+  attribute: "email" | "phone_number" | "username",
+  updater: (current: Record<string, any>) => Record<string, any>,
+): Promise<ConnectionConfigStatus> {
+  const conn = await getDbConnection()
+  const current = conn.options.attributes?.[attribute] ?? {}
+  const attributes = { ...(conn.options.attributes ?? {}), [attribute]: updater(current) }
+  await patchConnectionOptions(conn.id, { ...conn.options, attributes })
+  return toConnectionConfigStatus({ ...conn, options: { ...conn.options, attributes } })
+}
+
+export function setConnectionAuthMethodEnabled(
+  method: "password" | "passkey" | "email_otp" | "phone_otp",
+  enabled: boolean,
+): Promise<ConnectionConfigStatus> {
+  return updateConnectionAuthMethod(method, (cur) => ({ ...cur, enabled }))
+}
+
+export function setConnectionIdentifierActive(
   attribute: "email" | "phone_number" | "username",
   active: boolean,
 ): Promise<ConnectionConfigStatus> {
-  const conn = await getDbConnection()
-  const attributes = {
-    ...(conn.options.attributes ?? {}),
-    [attribute]: {
-      ...(conn.options.attributes?.[attribute] ?? {}),
-      identifier: { ...(conn.options.attributes?.[attribute]?.identifier ?? {}), active },
-    },
-  }
-  await patchConnectionOptions(conn.id, { ...conn.options, attributes })
-  return toConnectionConfigStatus({ ...conn, options: { ...conn.options, attributes } })
+  return updateConnectionAttribute(attribute, (cur) => ({
+    ...cur,
+    identifier: { ...cur.identifier, active },
+  }))
+}
+
+export function setConnectionEmailVerificationMethod(
+  verificationMethod: "link" | "otp",
+): Promise<ConnectionConfigStatus> {
+  return updateConnectionAttribute("email", (cur) => ({ ...cur, verification_method: verificationMethod }))
+}
+
+export function setConnectionSignupStatus(
+  attribute: "email" | "phone_number" | "username",
+  status: SignupStatus,
+): Promise<ConnectionConfigStatus> {
+  return updateConnectionAttribute(attribute, (cur) => ({
+    ...cur,
+    signup: { ...cur.signup, status },
+  }))
+}
+
+export function setConnectionSignupVerificationActive(
+  attribute: "email" | "phone_number",
+  active: boolean,
+): Promise<ConnectionConfigStatus> {
+  return updateConnectionAttribute(attribute, (cur) => ({
+    ...cur,
+    signup: { ...cur.signup, verification: { ...cur.signup?.verification, active } },
+  }))
+}
+
+export function setConnectionUsernameProfileRequired(profileRequired: boolean): Promise<ConnectionConfigStatus> {
+  return updateConnectionAttribute("username", (cur) => ({ ...cur, profile_required: profileRequired }))
 }
 
 export interface ManagementUserSummary {

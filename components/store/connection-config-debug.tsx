@@ -2,15 +2,17 @@
 
 import { useEffect, useState } from "react"
 
-// Lets a demo flip which identifier attributes (email/phone/username) and
-// authentication methods (password/passkey) are active on the database
-// connection via the Management API (/api/debug/connection →
-// lib/auth0-management.ts). Deliberately does NOT expose password
-// complexity/policy — that's a separate concern and would overcrowd this
-// widget.
+// Lets a demo flip the database connection's authentication methods
+// (password/passkey/email OTP/phone OTP) and identifier-attribute config
+// (email/phone/username — active, verification method, signup requirement)
+// via the Management API (/api/debug/connection → lib/auth0-management.ts).
+// Deliberately does NOT expose password complexity/policy — that's a
+// separate concern and would overcrowd this widget.
 //
 // Same gating/placement convention as ProviderToggleDebug.
 const SHOW_DEBUG_WIDGETS = process.env.NEXT_PUBLIC_SHOW_DEBUG_WIDGETS !== "false"
+
+type SignupStatus = "required" | "optional" | "inactive"
 
 interface ConnectionConfigStatus {
   connectionId: string
@@ -18,13 +20,36 @@ interface ConnectionConfigStatus {
   authMethods: {
     passwordEnabled: boolean
     passkeyEnabled: boolean
+    emailOtpEnabled: boolean
+    phoneOtpEnabled: boolean
   }
   attributes: {
-    emailActive: boolean
-    phoneActive: boolean
-    usernameActive: boolean
+    email: {
+      identifierActive: boolean
+      verificationMethod: "link" | "otp"
+      signupStatus: SignupStatus
+      signupVerificationActive: boolean
+    }
+    phoneNumber: {
+      identifierActive: boolean
+      signupStatus: SignupStatus
+      signupVerificationActive: boolean
+    }
+    username: {
+      identifierActive: boolean
+      signupStatus: SignupStatus
+      profileRequired: boolean
+    }
   }
 }
+
+// Auth0's wire value for "off" is "inactive" — this list maps the display
+// label to the actual value sent to the API.
+const SIGNUP_STATUS_OPTIONS: { value: SignupStatus; label: string }[] = [
+  { value: "inactive", label: "Off" },
+  { value: "optional", label: "Optional" },
+  { value: "required", label: "Required" },
+]
 
 export function ConnectionConfigDebug() {
   const [open, setOpen] = useState(false)
@@ -83,14 +108,6 @@ export function ConnectionConfigDebug() {
     }
   }
 
-  function toggleAuthMethod(method: "password" | "passkey", current: boolean) {
-    void post({ target: "authMethod", method, enabled: !current })
-  }
-
-  function toggleAttribute(attribute: "email" | "phone_number" | "username", current: boolean) {
-    void post({ target: "attribute", attribute, active: !current })
-  }
-
   function Pill({ enabled, onClick }: { enabled: boolean; onClick: () => void }) {
     return (
       <button
@@ -101,15 +118,40 @@ export function ConnectionConfigDebug() {
           enabled ? "bg-green-600 text-white hover:bg-green-700" : "bg-zinc-400 text-white hover:bg-zinc-500"
         } disabled:opacity-50`}
       >
-        {enabled ? "Enabled" : "Disabled"}
+        {enabled ? "On" : "Off"}
       </button>
+    )
+  }
+
+  function Select<T extends string>({
+    value,
+    options,
+    onChange,
+  }: {
+    value: T
+    options: { value: T; label: string }[]
+    onChange: (value: T) => void
+  }) {
+    return (
+      <select
+        disabled={loading}
+        value={value}
+        onChange={(e) => onChange(e.target.value as T)}
+        className="rounded border border-violet-300 bg-white px-1 py-0.5 text-violet-950 disabled:opacity-50"
+      >
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
     )
   }
 
   return (
     <div className="fixed bottom-6 right-[21rem] z-50 font-mono text-xs">
       {open ? (
-        <div className="w-72 rounded-lg border border-violet-300 bg-violet-50 p-3 shadow-lg text-violet-950">
+        <div className="max-h-[80vh] w-80 overflow-y-auto rounded-lg border border-violet-300 bg-violet-50 p-3 shadow-lg text-violet-950">
           <div className="mb-2 flex items-center justify-between">
             <span className="font-semibold">Connection (debug)</span>
             <button type="button" onClick={() => setOpen(false)} className="text-violet-700 hover:text-violet-950">
@@ -122,51 +164,161 @@ export function ConnectionConfigDebug() {
           {!status ? (
             <p className="text-violet-700">{loading ? "Loading…" : "No data"}</p>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-4">
               <p className="text-violet-700">conn: {status.name}</p>
 
               <div>
-                <p className="mb-1 text-violet-700">Auth methods</p>
+                <p className="mb-1 font-semibold text-violet-800">Authentication methods</p>
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
                     <span>Password</span>
                     <Pill
                       enabled={status.authMethods.passwordEnabled}
-                      onClick={() => toggleAuthMethod("password", status.authMethods.passwordEnabled)}
+                      onClick={() => post({ target: "authMethod", method: "password", enabled: !status.authMethods.passwordEnabled })}
                     />
                   </div>
                   <div className="flex items-center justify-between">
                     <span>Passkey</span>
                     <Pill
                       enabled={status.authMethods.passkeyEnabled}
-                      onClick={() => toggleAuthMethod("passkey", status.authMethods.passkeyEnabled)}
+                      onClick={() => post({ target: "authMethod", method: "passkey", enabled: !status.authMethods.passkeyEnabled })}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span>Email OTP</span>
+                    <Pill
+                      enabled={status.authMethods.emailOtpEnabled}
+                      onClick={() => post({ target: "authMethod", method: "email_otp", enabled: !status.authMethods.emailOtpEnabled })}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span>Phone OTP</span>
+                    <Pill
+                      enabled={status.authMethods.phoneOtpEnabled}
+                      onClick={() => post({ target: "authMethod", method: "phone_otp", enabled: !status.authMethods.phoneOtpEnabled })}
                     />
                   </div>
                 </div>
               </div>
 
               <div>
-                <p className="mb-1 text-violet-700">Identifier attributes</p>
+                <p className="mb-1 font-semibold text-violet-800">Email attribute</p>
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
-                    <span>Email</span>
+                    <span>Use as identifier</span>
                     <Pill
-                      enabled={status.attributes.emailActive}
-                      onClick={() => toggleAttribute("email", status.attributes.emailActive)}
+                      enabled={status.attributes.email.identifierActive}
+                      onClick={() =>
+                        post({ target: "identifierActive", attribute: "email", active: !status.attributes.email.identifierActive })
+                      }
                     />
                   </div>
                   <div className="flex items-center justify-between">
-                    <span>Phone</span>
-                    <Pill
-                      enabled={status.attributes.phoneActive}
-                      onClick={() => toggleAttribute("phone_number", status.attributes.phoneActive)}
+                    <span>Verification method</span>
+                    <Select
+                      value={status.attributes.email.verificationMethod}
+                      options={[
+                        { value: "link", label: "Link" },
+                        { value: "otp", label: "OTP" },
+                      ]}
+                      onChange={(v) => post({ target: "emailVerificationMethod", verificationMethod: v })}
                     />
                   </div>
                   <div className="flex items-center justify-between">
-                    <span>Username</span>
+                    <span>Allow signup</span>
+                    <Select
+                      value={status.attributes.email.signupStatus}
+                      options={SIGNUP_STATUS_OPTIONS}
+                      onChange={(v) => post({ target: "signupStatus", attribute: "email", status: v })}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span>Verify on signup</span>
                     <Pill
-                      enabled={status.attributes.usernameActive}
-                      onClick={() => toggleAttribute("username", status.attributes.usernameActive)}
+                      enabled={status.attributes.email.signupVerificationActive}
+                      onClick={() =>
+                        post({
+                          target: "signupVerificationActive",
+                          attribute: "email",
+                          active: !status.attributes.email.signupVerificationActive,
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <p className="mb-1 font-semibold text-violet-800">Phone attribute</p>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span>Use as identifier</span>
+                    <Pill
+                      enabled={status.attributes.phoneNumber.identifierActive}
+                      onClick={() =>
+                        post({
+                          target: "identifierActive",
+                          attribute: "phone_number",
+                          active: !status.attributes.phoneNumber.identifierActive,
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span>Allow signup</span>
+                    <Select
+                      value={status.attributes.phoneNumber.signupStatus}
+                      options={SIGNUP_STATUS_OPTIONS}
+                      onChange={(v) => post({ target: "signupStatus", attribute: "phone_number", status: v })}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span>Verify on signup</span>
+                    <Pill
+                      enabled={status.attributes.phoneNumber.signupVerificationActive}
+                      onClick={() =>
+                        post({
+                          target: "signupVerificationActive",
+                          attribute: "phone_number",
+                          active: !status.attributes.phoneNumber.signupVerificationActive,
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <p className="mb-1 font-semibold text-violet-800">Username attribute</p>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span>Use as identifier</span>
+                    <Pill
+                      enabled={status.attributes.username.identifierActive}
+                      onClick={() =>
+                        post({
+                          target: "identifierActive",
+                          attribute: "username",
+                          active: !status.attributes.username.identifierActive,
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span>Allow signup</span>
+                    <Select
+                      value={status.attributes.username.signupStatus}
+                      options={SIGNUP_STATUS_OPTIONS}
+                      onChange={(v) => post({ target: "signupStatus", attribute: "username", status: v })}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span>Require on profile</span>
+                    <Pill
+                      enabled={status.attributes.username.profileRequired}
+                      onClick={() =>
+                        post({ target: "usernameProfileRequired", profileRequired: !status.attributes.username.profileRequired })
+                      }
                     />
                   </div>
                 </div>

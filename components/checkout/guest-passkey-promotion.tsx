@@ -1,23 +1,18 @@
 "use client"
 
 import { useState } from "react"
-import { startRegistration } from "@simplewebauthn/browser"
 import { Fingerprint, Loader2, Mail } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp"
 import { toast } from "sonner"
 import { withAnonTransferToken } from "@/lib/anon-session-client"
+import { usePasskeySignup, type PasskeySignupIdentifier } from "@/hooks/use-passkey-signup"
 
-// Both completion routes below hand back a redirect_url pointing at
+// The passkey completion route hands back a redirect_url pointing at
 // /api/auth/passkey/session, the only place in this flow that actually
 // calls Auth0's /authorize — withAnonTransferToken attaches the guest's
 // anon_transfer_token here, right before navigating, since the server
 // building redirect_url has no access to this browser's localStorage.
-
-interface PasskeyStartData {
-  auth_session: string
-  authn_params_public_key: unknown
-}
 
 interface GuestPasskeyPromotionProps {
   email: string
@@ -25,65 +20,32 @@ interface GuestPasskeyPromotionProps {
   orderNumber: string
 }
 
-type Step = "idle" | "passkey-loading" | "otp-starting" | "otp-sent" | "otp-verifying" | "done"
+type Step = "idle" | "otp-starting" | "otp-sent" | "otp-verifying" | "done"
+
+const IDENTIFIER_LABEL: Record<PasskeySignupIdentifier, string> = { email: "email", phone: "phone" }
 
 export function GuestPasskeyPromotion({ email, name, orderNumber }: GuestPasskeyPromotionProps) {
   const [step, setStep] = useState<Step>("idle")
   const [otpAuthSession, setOtpAuthSession] = useState<string | null>(null)
   const [otpCode, setOtpCode] = useState("")
+  const [verificationCodes, setVerificationCodes] = useState<Partial<Record<PasskeySignupIdentifier, string>>>({})
 
-  async function createAccountWithPasskey() {
-    setStep("passkey-loading")
-    try {
-      // Step 1: start passkey registration
-      const startRes = await fetch("/api/auth/passkey/start", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, name }),
-      })
-      const startBody = (await startRes.json()) as { data?: PasskeyStartData; error?: string }
-      if (!startRes.ok || !startBody.data) {
-        throw new Error(startBody.error ?? `Registration start failed (${startRes.status})`)
-      }
+  const passkey = usePasskeySignup({
+    onSuccess: async (redirectUrl) => {
+      window.location.assign(await withAnonTransferToken(redirectUrl))
+    },
+    onError: (message, kind) => {
+      if (kind !== "cancelled") toast.error(message)
+    },
+  })
 
-      const { auth_session, authn_params_public_key } = startBody.data
+  function createAccountWithPasskey() {
+    setVerificationCodes({})
+    void passkey.start({ email, name, returnTo: "/api/auth/claim-guest-order" })
+  }
 
-      // Step 2: browser WebAuthn ceremony
-      const credential = await startRegistration({
-        optionsJSON: authn_params_public_key as Parameters<typeof startRegistration>[0]["optionsJSON"],
-      })
-
-      // Step 3: complete registration + get session transfer redirect
-      const completeRes = await fetch("/api/auth/passkey/complete", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          auth_session,
-          authn_response: credential,
-          return_to: "/api/auth/claim-guest-order",
-        }),
-      })
-      const completeBody = (await completeRes.json()) as { redirect_url?: string; error?: string }
-      if (!completeRes.ok || !completeBody.redirect_url) {
-        throw new Error(completeBody.error ?? `Registration complete failed (${completeRes.status})`)
-      }
-
-      setStep("done")
-      // Step 4: native-to-web SSO — establish the Auth0 web session
-      window.location.assign(await withAnonTransferToken(completeBody.redirect_url))
-    } catch (err) {
-      setStep("idle")
-      const isCancel =
-        err instanceof Error &&
-        (err.name === "NotAllowedError" || err.name === "AbortError")
-      toast.error(
-        isCancel
-          ? "Passkey cancelled"
-          : err instanceof Error
-            ? err.message
-            : "Could not create account",
-      )
-    }
+  function submitVerificationCodes() {
+    void passkey.submitCodes(verificationCodes)
   }
 
   async function sendOtpCode() {
@@ -129,7 +91,7 @@ export function GuestPasskeyPromotion({ email, name, orderNumber }: GuestPasskey
     }
   }
 
-  if (step === "done") {
+  if (step === "done" || passkey.status === "done") {
     return (
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
         <Loader2 className="h-4 w-4 animate-spin" />
@@ -137,6 +99,8 @@ export function GuestPasskeyPromotion({ email, name, orderNumber }: GuestPasskey
       </div>
     )
   }
+
+  const passkeyBusy = passkey.status === "starting" || passkey.status === "verifying"
 
   return (
     <div className="bg-card border border-border rounded-lg p-6">
@@ -152,7 +116,48 @@ export function GuestPasskeyPromotion({ email, name, orderNumber }: GuestPasskey
             to your account, and you can track future orders.
           </p>
 
-          {step === "otp-sent" || step === "otp-verifying" ? (
+          {passkey.status === "awaiting-codes" ? (
+            <div className="flex flex-col gap-3">
+              <p className="text-sm text-muted-foreground">
+                Enter the code{passkey.verificationRequired.length > 1 ? "s" : ""} we sent to confirm your{" "}
+                {passkey.verificationRequired.map((id) => IDENTIFIER_LABEL[id]).join(" and ")}.
+              </p>
+              {passkey.verificationRequired.map((id) => (
+                <div key={id} className="flex flex-col gap-1.5">
+                  <InputOTP
+                    maxLength={6}
+                    value={verificationCodes[id] ?? ""}
+                    onChange={(value) => setVerificationCodes((prev) => ({ ...prev, [id]: value }))}
+                    disabled={passkeyBusy}
+                  >
+                    <InputOTPGroup>
+                      <InputOTPSlot index={0} />
+                      <InputOTPSlot index={1} />
+                      <InputOTPSlot index={2} />
+                      <InputOTPSlot index={3} />
+                      <InputOTPSlot index={4} />
+                      <InputOTPSlot index={5} />
+                    </InputOTPGroup>
+                  </InputOTP>
+                </div>
+              ))}
+              <div className="flex items-center gap-2">
+                <Button
+                  onClick={submitVerificationCodes}
+                  disabled={
+                    passkeyBusy ||
+                    passkey.verificationRequired.some((id) => (verificationCodes[id] ?? "").length !== 6)
+                  }
+                  size="sm"
+                >
+                  {passkeyBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : "Verify and create account"}
+                </Button>
+                <Button variant="ghost" size="sm" onClick={passkey.reset} disabled={passkeyBusy}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          ) : step === "otp-sent" || step === "otp-verifying" ? (
             <div className="flex flex-col gap-3">
               <p className="text-sm text-muted-foreground">
                 Enter the code we sent to <span className="font-medium text-foreground">{email}</span>
@@ -184,20 +189,20 @@ export function GuestPasskeyPromotion({ email, name, orderNumber }: GuestPasskey
             <div className="flex flex-col gap-2">
               <Button
                 onClick={createAccountWithPasskey}
-                disabled={step === "passkey-loading" || step === "otp-starting"}
+                disabled={passkeyBusy || step === "otp-starting"}
                 className="gap-2 self-start"
               >
-                {step === "passkey-loading" ? (
+                {passkeyBusy ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
                   <Fingerprint className="h-4 w-4" />
                 )}
-                {step === "passkey-loading" ? "Creating account…" : "Create account with passkey"}
+                {passkeyBusy ? "Creating account…" : "Create account with passkey"}
               </Button>
               <Button
                 variant="outline"
                 onClick={sendOtpCode}
-                disabled={step === "passkey-loading" || step === "otp-starting"}
+                disabled={passkeyBusy || step === "otp-starting"}
                 className="gap-2 self-start"
               >
                 {step === "otp-starting" ? (

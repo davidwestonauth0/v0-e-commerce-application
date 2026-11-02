@@ -22,11 +22,48 @@ export interface TokenResponse {
   scope?: string
 }
 
+export type PasskeyVerificationIdentifier = "email" | "phone"
+
 export interface PasskeyStartResponse {
   auth_session: string
   // Standard WebAuthn PublicKeyCredentialCreationOptions — must be forwarded
   // to the browser for navigator.credentials.create().
   authn_params_public_key: unknown
+  // Present only when the connection requires identifier verification on
+  // passkey signup (attributes.<id>.signup.verification.active) — Auth0 has
+  // already sent a code to each identifier listed here. Collect codes BEFORE
+  // calling navigator.credentials.create(), per Auth0's own guidance: failing
+  // verification after the passkey is created leaves an orphaned passkey on
+  // the user's device for an account that was never created.
+  // https://auth0.com/docs/authenticate/passkeys (native passkey signup,
+  // identifier verification)
+  verification_required?: PasskeyVerificationIdentifier[]
+}
+
+// Thrown by completePasskeyRegistration when a verification code was wrong
+// but the session is still alive — Auth0's /oauth/token response for this
+// case includes a (possibly new) auth_session and the identifiers that still
+// need a correct code. Callers must retry with the SAME authn_response
+// (don't create a new passkey) and only the corrected codes.
+export class PasskeyVerificationRetryableError extends Error {
+  constructor(
+    message: string,
+    readonly authSession: string,
+    readonly verificationRequired: PasskeyVerificationIdentifier[],
+  ) {
+    super(message)
+    this.name = "PasskeyVerificationRetryableError"
+  }
+}
+
+// Thrown when the verification codes were accepted but the tenant also
+// requires MFA — the codes don't need re-entering; complete MFA with
+// mfaToken instead.
+export class PasskeyMfaRequiredError extends Error {
+  constructor(message: string, readonly mfaToken: string) {
+    super(message)
+    this.name = "PasskeyMfaRequiredError"
+  }
 }
 
 // POST /passwordless/start — sends an OTP code via email or SMS.
@@ -160,9 +197,17 @@ function normalizeAuthnResponse(raw: unknown): unknown {
 export async function completePasskeyRegistration(options: {
   authSession: string
   // The raw object returned by startRegistration() / navigator.credentials.create()
-  // — pass it as-is; this function handles serialisation.
+  // — pass it as-is; this function handles serialisation. Reused unchanged
+  // across a verification retry — Auth0 ties the credential to the session,
+  // not the other way round, so creating a second passkey on retry would
+  // leave the first one orphaned on the device.
   authnResponse: unknown
   scope?: string
+  // One code per identifier still in verification_required. Omit entirely
+  // when the start response had no verification_required — Auth0 rejects a
+  // present-but-unexpected verification object the same way it rejects a
+  // missing one.
+  verification?: Partial<Record<PasskeyVerificationIdentifier, string>>
 }): Promise<TokenResponse> {
   const body: Record<string, unknown> = {
     grant_type: "urn:okta:params:oauth:grant-type:webauthn",
@@ -174,6 +219,9 @@ export async function completePasskeyRegistration(options: {
         : options.authnResponse,
     ),
     scope: options.scope ?? "openid profile email",
+  }
+  if (options.verification && Object.keys(options.verification).length > 0) {
+    body.verification = options.verification
   }
   if (process.env.AUTH0_CLIENT_SECRET) body.client_secret = process.env.AUTH0_CLIENT_SECRET
   // Do NOT include audience — Auth0's WebAuthn grant rejects requests that
@@ -188,8 +236,27 @@ export async function completePasskeyRegistration(options: {
     const err = (await res.json().catch(() => ({}))) as {
       error?: string
       error_description?: string
+      auth_session?: string
+      verification_required?: PasskeyVerificationIdentifier[]
+      mfa_token?: string
     }
     console.error("[passkey/complete] /oauth/token failed:", res.status, JSON.stringify(err))
+
+    // The one rule from Auth0's docs: an invalid_grant error that still
+    // carries auth_session means the signup can be completed — only the
+    // listed identifiers' codes were wrong. Anything else (no auth_session,
+    // or a different error) is NOT retryable on this session; the caller
+    // must restart from startPasskeyRegistration.
+    if (err.error === "invalid_grant" && err.auth_session && err.verification_required?.length) {
+      throw new PasskeyVerificationRetryableError(
+        err.error_description ?? "One or more verification codes were incorrect",
+        err.auth_session,
+        err.verification_required,
+      )
+    }
+    if (err.error === "mfa_required" && err.mfa_token) {
+      throw new PasskeyMfaRequiredError(err.error_description ?? "MFA required", err.mfa_token)
+    }
     throw new Error(
       err.error_description ??
         err.error ??

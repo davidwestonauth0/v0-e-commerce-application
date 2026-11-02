@@ -1,12 +1,15 @@
 "use client"
 
 import { useState } from "react"
-import { startAuthentication, startRegistration } from "@simplewebauthn/browser"
+import { startAuthentication } from "@simplewebauthn/browser"
 import { Fingerprint, Loader2, Mail, LogIn } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp"
 import { toast } from "sonner"
+import { usePasskeySignup, type PasskeySignupIdentifier } from "@/hooks/use-passkey-signup"
+
+const IDENTIFIER_LABEL: Record<PasskeySignupIdentifier, string> = { email: "email", phone: "phone" }
 
 interface GuestLoginPromptProps {
   email?: string
@@ -40,12 +43,26 @@ export function GuestLoginPrompt({ email: initialEmail, name, onBeforeRedirect }
   const [email, setEmail] = useState(initialEmail ?? "")
   const [otpAuthSession, setOtpAuthSession] = useState<string | null>(null)
   const [otpCode, setOtpCode] = useState("")
+  const [verificationCodes, setVerificationCodes] = useState<Partial<Record<PasskeySignupIdentifier, string>>>({})
 
   function redirectTo(url: string) {
     onBeforeRedirect()
     setStep("done")
     window.location.assign(url)
   }
+
+  const passkeySignup = usePasskeySignup({
+    onSuccess: redirectTo,
+    onError: (message, kind) => {
+      if (kind !== "cancelled") toast.error(message)
+      // A retryable wrong-code error leaves verificationRequired non-empty
+      // and the hook's own status back at "awaiting-codes" — stay there
+      // rather than falling back to the "offer to create a passkey" step.
+      if (kind !== "error" || passkeySignup.verificationRequired.length === 0) {
+        setStep("passkey-login-failed")
+      }
+    },
+  })
 
   // WebAuthn deliberately can't tell "no credential for this site" apart
   // from "user declined" (privacy by design) — so login is always attempted
@@ -88,49 +105,15 @@ export function GuestLoginPrompt({ email: initialEmail, name, onBeforeRedirect }
     }
   }
 
-  async function createPasskey() {
+  function createPasskey() {
     if (!email) return
     setStep("passkey-signing-up")
-    try {
-      const startRes = await fetch("/api/auth/passkey/start", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, name }),
-      })
-      const startBody = (await startRes.json()) as {
-        data?: { auth_session: string; authn_params_public_key: unknown }
-        error?: string
-      }
-      if (!startRes.ok || !startBody.data) {
-        throw new Error(startBody.error ?? `Could not start passkey creation (${startRes.status})`)
-      }
-      const credential = await startRegistration({
-        optionsJSON: startBody.data.authn_params_public_key as Parameters<
-          typeof startRegistration
-        >[0]["optionsJSON"],
-      })
-      const completeRes = await fetch("/api/auth/passkey/complete", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          auth_session: startBody.data.auth_session,
-          authn_response: credential,
-          return_to: buildReturnTo(),
-        }),
-      })
-      const completeBody = (await completeRes.json()) as { redirect_url?: string; error?: string }
-      if (!completeRes.ok || !completeBody.redirect_url) {
-        throw new Error(completeBody.error ?? `Could not finish creating your passkey (${completeRes.status})`)
-      }
-      redirectTo(completeBody.redirect_url)
-    } catch (err) {
-      setStep("passkey-login-failed")
-      const isCancel =
-        err instanceof Error && (err.name === "NotAllowedError" || err.name === "AbortError")
-      toast.error(
-        isCancel ? "Passkey cancelled" : err instanceof Error ? err.message : "Could not create a passkey",
-      )
-    }
+    setVerificationCodes({})
+    void passkeySignup.start({ email, name, returnTo: buildReturnTo() })
+  }
+
+  function submitPasskeyVerificationCodes() {
+    void passkeySignup.submitCodes(verificationCodes)
   }
 
   async function sendOtpCode() {
@@ -191,6 +174,7 @@ export function GuestLoginPrompt({ email: initialEmail, name, onBeforeRedirect }
     )
   }
 
+  const passkeyBusy = passkeySignup.status === "starting" || passkeySignup.status === "verifying"
   const busy = step === "passkey-trying-login" || step === "passkey-signing-up" || step === "otp-starting"
 
   return (
@@ -199,33 +183,83 @@ export function GuestLoginPrompt({ email: initialEmail, name, onBeforeRedirect }
         You&apos;ll need to sign in before I can place this order — pick whichever&apos;s easiest.
       </p>
 
-      {(step === "passkey-login-failed" || step === "passkey-signing-up") && (
-        <div className="flex flex-col gap-2">
+      {passkeySignup.status === "awaiting-codes" ? (
+        <div className="flex flex-col gap-3">
           <p className="text-sm text-muted-foreground">
-            No passkey found for this site (or it was cancelled). Create one instead?
+            Enter the code{passkeySignup.verificationRequired.length > 1 ? "s" : ""} we sent to confirm your{" "}
+            {passkeySignup.verificationRequired.map((id) => IDENTIFIER_LABEL[id]).join(" and ")}.
           </p>
-          <Input
-            type="email"
-            placeholder="you@example.com"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            disabled={step === "passkey-signing-up"}
-            autoFocus
-          />
+          {passkeySignup.verificationRequired.map((id) => (
+            <InputOTP
+              key={id}
+              maxLength={6}
+              value={verificationCodes[id] ?? ""}
+              onChange={(value) => setVerificationCodes((prev) => ({ ...prev, [id]: value }))}
+              disabled={passkeyBusy}
+            >
+              <InputOTPGroup>
+                <InputOTPSlot index={0} />
+                <InputOTPSlot index={1} />
+                <InputOTPSlot index={2} />
+                <InputOTPSlot index={3} />
+                <InputOTPSlot index={4} />
+                <InputOTPSlot index={5} />
+              </InputOTPGroup>
+            </InputOTP>
+          ))}
           <div className="flex gap-2">
-            <Button size="sm" onClick={createPasskey} disabled={!email || step === "passkey-signing-up"}>
-              {step === "passkey-signing-up" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Create passkey"}
+            <Button
+              size="sm"
+              onClick={submitPasskeyVerificationCodes}
+              disabled={
+                passkeyBusy ||
+                passkeySignup.verificationRequired.some((id) => (verificationCodes[id] ?? "").length !== 6)
+              }
+            >
+              {passkeyBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : "Verify and continue"}
             </Button>
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => setStep("idle")}
-              disabled={step === "passkey-signing-up"}
+              onClick={() => {
+                passkeySignup.reset()
+                setStep("idle")
+              }}
+              disabled={passkeyBusy}
             >
               Cancel
             </Button>
           </div>
         </div>
+      ) : (
+        (step === "passkey-login-failed" || step === "passkey-signing-up") && (
+          <div className="flex flex-col gap-2">
+            <p className="text-sm text-muted-foreground">
+              No passkey found for this site (or it was cancelled). Create one instead?
+            </p>
+            <Input
+              type="email"
+              placeholder="you@example.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              disabled={step === "passkey-signing-up"}
+              autoFocus
+            />
+            <div className="flex gap-2">
+              <Button size="sm" onClick={createPasskey} disabled={!email || step === "passkey-signing-up"}>
+                {step === "passkey-signing-up" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Create passkey"}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setStep("idle")}
+                disabled={step === "passkey-signing-up"}
+              >
+                Cancel
+              </Button>
+            </div>
+          </div>
+        )
       )}
 
       {step === "otp-need-email" && (

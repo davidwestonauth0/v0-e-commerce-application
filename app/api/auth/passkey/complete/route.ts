@@ -1,12 +1,22 @@
 import { NextRequest, NextResponse } from "next/server"
 import { cookies } from "next/headers"
 import { decodeJwt } from "jose"
-import { completePasskeyRegistration } from "@/lib/mcp/signup"
+import {
+  completePasskeyRegistration,
+  PasskeyVerificationRetryableError,
+  PasskeyMfaRequiredError,
+  type PasskeyVerificationIdentifier,
+} from "@/lib/mcp/signup"
 import { bridgeRefreshTokenToSessionUrl, SessionBridgeError } from "@/lib/auth0-session-bridge"
 import { syncGuestProfileToAuth0 } from "@/lib/guest-orders"
 
 export async function POST(request: NextRequest) {
-  let body: { auth_session?: string; authn_response?: unknown; return_to?: string }
+  let body: {
+    auth_session?: string
+    authn_response?: unknown
+    return_to?: string
+    verification?: Partial<Record<PasskeyVerificationIdentifier, string>>
+  }
   try {
     body = (await request.json()) as typeof body
   } catch {
@@ -26,6 +36,7 @@ export async function POST(request: NextRequest) {
       authSession: body.auth_session,
       authnResponse: body.authn_response,
       scope: "openid profile email offline_access",
+      verification: body.verification,
     })
     console.log("[passkey/complete] registration ok, token types:", { access: Boolean(tokens.access_token), refresh: Boolean(tokens.refresh_token), id: Boolean(tokens.id_token) })
 
@@ -80,6 +91,28 @@ export async function POST(request: NextRequest) {
       })
     }
   } catch (err) {
+    // Retryable: the codes were wrong but the session (and the passkey the
+    // browser already created) is still good — the client must retry with
+    // the SAME authn_response and only the corrected codes, not restart.
+    if (err instanceof PasskeyVerificationRetryableError) {
+      return NextResponse.json(
+        {
+          error: err.message,
+          auth_session: err.authSession,
+          verification_required: err.verificationRequired,
+        },
+        { status: 400 },
+      )
+    }
+    // The codes were accepted; a separate MFA step-up is needed. Distinct
+    // from the retryable case above — nothing about the passkey/codes needs
+    // re-entering, so the client shouldn't show a "wrong code" UI for this.
+    if (err instanceof PasskeyMfaRequiredError) {
+      return NextResponse.json(
+        { error: err.message, mfa_required: true, mfa_token: err.mfaToken },
+        { status: 403 },
+      )
+    }
     const message = err instanceof Error ? err.message : "Failed to complete passkey registration"
     return NextResponse.json({ error: message }, { status: 500 })
   }

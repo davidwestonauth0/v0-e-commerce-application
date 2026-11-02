@@ -23,6 +23,20 @@ interface AuthenticatedSessionSnapshot {
   scope: string | null
   audience: string | null
   expiresAt: number | null
+  mrrtToken: string | null
+  mrrtAudience: string | null
+  mrrtError: string | null
+}
+
+interface TokenExchangeLogEntry {
+  id: string
+  label: string
+  at: number
+  audience?: string
+  scope?: string
+  subjectSub?: string
+  accessToken?: string
+  meta?: Record<string, string | number | boolean | undefined>
 }
 
 function TokenRow({ label, token }: { label: string; token: string | null }) {
@@ -39,6 +53,7 @@ function TokenRow({ label, token }: { label: string; token: string | null }) {
 export function AuthenticatedSessionDebug({ isAuthenticated }: { isAuthenticated: boolean }) {
   const [open, setOpen] = useState(false)
   const [snapshot, setSnapshot] = useState<AuthenticatedSessionSnapshot | null>(null)
+  const [exchanges, setExchanges] = useState<TokenExchangeLogEntry[] | null>(null)
 
   useEffect(() => {
     if (!SHOW_DEBUG_WIDGETS || !isAuthenticated) {
@@ -59,6 +74,25 @@ export function AuthenticatedSessionDebug({ isAuthenticated }: { isAuthenticated
     }
   }, [isAuthenticated])
 
+  useEffect(() => {
+    // Read-only poll of the OBO exchange log (lib/debug-token-log.ts) — this
+    // never triggers a fresh exchange itself, just picks up whatever the
+    // real callers (agent tool calls, admin impersonation) already recorded.
+    if (!SHOW_DEBUG_WIDGETS || !open) return
+    let cancelled = false
+    fetch("/api/debug/token-exchanges")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled) setExchanges((data?.entries ?? null) as TokenExchangeLogEntry[] | null)
+      })
+      .catch(() => {
+        if (!cancelled) setExchanges(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open])
+
   if (!SHOW_DEBUG_WIDGETS) return null
   if (!isAuthenticated) return null
   if (!snapshot) return null
@@ -66,7 +100,7 @@ export function AuthenticatedSessionDebug({ isAuthenticated }: { isAuthenticated
   return (
     <div className="fixed bottom-6 left-6 z-50 font-mono text-xs">
       {open ? (
-        <div className="w-80 rounded-lg border border-sky-300 bg-sky-50 p-3 shadow-lg text-sky-950">
+        <div className="max-h-[80vh] w-80 overflow-y-auto rounded-lg border border-sky-300 bg-sky-50 p-3 shadow-lg text-sky-950">
           <div className="mb-2 flex items-center justify-between">
             <span className="font-semibold">Authenticated session (debug)</span>
             <button type="button" onClick={() => setOpen(false)} className="text-sky-700 hover:text-sky-950">
@@ -111,6 +145,59 @@ export function AuthenticatedSessionDebug({ isAuthenticated }: { isAuthenticated
               </div>
             )}
           </dl>
+
+          <div className="mt-3 border-t border-sky-200 pt-2">
+            <p className="mb-1 font-semibold text-sky-800">MRRT (cross-audience exchange)</p>
+            <dl className="space-y-1.5">
+              {snapshot.mrrtAudience && (
+                <div>
+                  <dt className="text-sky-700">my-account audience</dt>
+                  <dd className="break-all">{snapshot.mrrtAudience}</dd>
+                </div>
+              )}
+              <TokenRow label="my-account access_token" token={snapshot.mrrtToken} />
+              {snapshot.mrrtError && (
+                <div>
+                  <dt className="text-sky-700">mrrt error</dt>
+                  <dd className="break-all text-red-700">{snapshot.mrrtError}</dd>
+                </div>
+              )}
+            </dl>
+          </div>
+
+          <div className="mt-3 border-t border-sky-200 pt-2">
+            <p className="mb-1 font-semibold text-sky-800">Recent OBO exchanges</p>
+            {!exchanges ? (
+              <p className="text-sky-700">Loading…</p>
+            ) : exchanges.length === 0 ? (
+              <p className="text-sky-700">(none recorded yet)</p>
+            ) : (
+              <div className="max-h-56 space-y-2 overflow-y-auto">
+                {exchanges.map((entry) => (
+                  <div key={entry.id} className="rounded border border-sky-200 bg-white/60 p-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-medium">{entry.label}</span>
+                      <span className="text-sky-700">{new Date(entry.at).toLocaleTimeString()}</span>
+                    </div>
+                    {entry.subjectSub && <p className="break-all text-sky-700">subject: {entry.subjectSub}</p>}
+                    {entry.audience && <p className="break-all text-sky-700">audience: {entry.audience}</p>}
+                    {entry.scope && <p className="break-all text-sky-700">scope: {entry.scope}</p>}
+                    {entry.accessToken ? (
+                      <p className="break-all">
+                        <TokenValue token={entry.accessToken} linkClassName="hover:text-sky-700" />
+                      </p>
+                    ) : entry.meta ? (
+                      <p className="break-all text-sky-700">
+                        {Object.entries(entry.meta)
+                          .map(([k, v]) => `${k}: ${v}`)
+                          .join(", ")}
+                      </p>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       ) : (
         <button

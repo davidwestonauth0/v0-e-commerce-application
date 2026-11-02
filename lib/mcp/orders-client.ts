@@ -3,6 +3,7 @@ import { decodeJwt } from "jose"
 import { AUTH0_DOMAIN } from "@/lib/mcp/config"
 import { getMcpDpopKeyPair, signDpopProof } from "@/lib/dpop"
 import { logAgentClaims } from "@/lib/agent/debug-claims"
+import { recordTokenExchange } from "@/lib/debug-token-log"
 
 const ORDERS_AUDIENCE = process.env.ORDERS_AUDIENCE || ""
 const APP_BASE_URL =
@@ -137,6 +138,17 @@ async function exchangeUserTokenForOrders(userMcpToken: string): Promise<Exchang
     expiresAt: Date.now() + body.expires_in * 1000,
   }
   logAgentClaims("hop 2 mint — MCP→Orders exchange (MaisonMCPTools2)", exchanged.accessToken)
+  try {
+    recordTokenExchange({
+      label: "MCP → Orders (OBO)",
+      audience: ORDERS_AUDIENCE,
+      scope: body.scope,
+      subjectSub: decodeJwt(userMcpToken).sub as string | undefined,
+      accessToken: exchanged.accessToken,
+    })
+  } catch {
+    /* best-effort debug log only, never block the real exchange on this */
+  }
   tokenCache.set(cacheKey(userMcpToken), exchanged)
   return exchanged
 }

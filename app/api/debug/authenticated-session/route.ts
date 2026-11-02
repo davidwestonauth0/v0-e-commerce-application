@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
 import { auth0, isAuth0Configured } from "@/lib/auth0"
+import { getMyAccountToken, getAudience as getMyAccountAudience } from "@/lib/auth0-myaccount"
 
 // Backs AuthenticatedSessionDebug — unlike /api/debug/session (which
 // deliberately never returns raw tokens), this route exists specifically to
@@ -33,6 +34,20 @@ export async function GET() {
     accessTokenError = err instanceof Error ? err.message : String(err)
   }
 
+  // MRRT: exchanges the SAME refresh token this session already holds for
+  // an access token on a different audience (the My Account API) — real
+  // cross-audience exchange, not a simulation, so this does mint a fresh
+  // token on every call (see getMyAccountToken's `refresh: true`).
+  let mrrtToken: string | null = null
+  let mrrtAudience: string | null = null
+  let mrrtError: string | null = null
+  try {
+    mrrtToken = await getMyAccountToken()
+    mrrtAudience = getMyAccountAudience()
+  } catch (err) {
+    mrrtError = err instanceof Error ? err.message : String(err)
+  }
+
   return NextResponse.json({
     session: {
       sub: session.user.sub,
@@ -43,6 +58,9 @@ export async function GET() {
       scope: session.tokenSet?.scope ?? null,
       audience: session.tokenSet?.audience ?? null,
       expiresAt: session.tokenSet?.expiresAt ?? null,
+      mrrtToken,
+      mrrtAudience,
+      mrrtError,
     },
   })
 }

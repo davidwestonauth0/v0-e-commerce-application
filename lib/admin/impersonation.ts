@@ -2,6 +2,7 @@ import "server-only"
 import { SignJWT } from "jose"
 import { cookies } from "next/headers"
 import { getDomain } from "@/lib/auth0"
+import { recordTokenExchange } from "@/lib/debug-token-log"
 import type { User } from "@auth0/nextjs-auth0/types"
 
 // Carries the minted session transfer token from startImpersonation() across
@@ -148,6 +149,21 @@ export async function requestSessionTransferToken(
   console.log("[impersonation] session transfer token minted:", {
     issued_token_type: body.issued_token_type,
     tokenLength: body.access_token.length,
+  })
+  // No accessToken field here, deliberately — unlike a normal scoped API
+  // access token, this value IS a single-use, device-bound credential that
+  // directly redeems into a signed-in session (see
+  // buildSessionTransferLoginUrl below). Exposing it over the debug GET
+  // route would let anyone who can hit that route impersonate the target
+  // user; the metadata is enough to confirm the exchange happened.
+  recordTokenExchange({
+    label: "Admin impersonation → session transfer (OBO)",
+    audience,
+    subjectSub: targetUserId,
+    meta: {
+      issued_token_type: body.issued_token_type ?? "unknown",
+      tokenLength: body.access_token.length,
+    },
   })
   return body.access_token
 }

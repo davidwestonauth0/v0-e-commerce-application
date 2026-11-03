@@ -44,6 +44,22 @@ export const auth0 = isAuth0Configured
       useDPoP,
       enableTelemetry: false,
       sessionStore: authSessionStore,
+      // Confirmed live (2026-11-03): without PAR, a long custom
+      // authorizationParameters value (specifically anon_transfer_token —
+      // a full JWE, 500+ chars — attached by
+      // app/api/auth/passkey/session/route.ts) silently disappears from the
+      // Location header of the /authorize redirect ONLY on Vercel, not on a
+      // local Node server running the identical code — reproduced side by
+      // side against the same deployed route. Short custom params
+      // (correlation_id, session_transfer_token) survive fine; only the
+      // long one doesn't, pointing at a Vercel-side limit on individual
+      // response header *value* length, not anything in this app's code or
+      // the SDK (both independently verified correct). PAR moves the whole
+      // authorizationParameters payload to a server-to-server POST to
+      // /oauth/par instead, so the browser redirect only ever carries a
+      // short request_uri — sidesteps the limit entirely. Tenant confirmed
+      // to advertise pushed_authorization_request_endpoint.
+      pushedAuthorizationRequests: true,
       authorizationParameters: {
         audience: ORDERS_AUDIENCE || undefined,
         // TEST: online_access instead of offline_access, to see live

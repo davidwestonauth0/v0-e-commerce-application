@@ -209,26 +209,43 @@ export function syncMergedMetadata(patch: Record<string, string>): void {
 // anonymous session metadata so it survives into event.anonymous_session on
 // signup (post-login-anonymous-session.js reads it from there onto the new
 // user's app_metadata).
-//
-// Fires once per DISTINCT category, not once per session — re-confirmed
-// live (2026-11-03) that metadata updates on an existing session's renewal
-// are now accepted, so this no longer needs the old first-touch-only
-// restriction. Dedupes against the last category actually sent (not every
-// page view of the SAME category re-syncs).
 export interface BrowsingInterest {
   type: "category"
   value: string
   label: string
 }
 
+// Accumulates every DISTINCT category the guest has browsed, not just the
+// latest one — re-confirmed live (2026-11-03) that metadata updates on an
+// existing session's renewal are now accepted, so this can grow across the
+// session instead of being a single write-once value. Auth0's anonymous
+// session metadata only accepts string values (confirmed live: "data/
+// metadata/cart must be string"), so the array is JSON-encoded under one
+// "interests" key, same pattern cart-context.tsx used for the cart before
+// that became cart_id. Capped at MAX_INTERESTS, dropping the oldest, so an
+// unusually long browsing session can't grow the metadata value without
+// bound.
+const MAX_INTERESTS = 10
+
+function parseInterests(raw: string | undefined): BrowsingInterest[] {
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? (parsed as BrowsingInterest[]) : []
+  } catch {
+    return []
+  }
+}
+
+export function getStoredBrowsingInterests(): BrowsingInterest[] {
+  return parseInterests(getStoredAnonymousSessionMetadata()?.interests)
+}
+
 export function recordBrowsingInterest(interest: BrowsingInterest): void {
-  const last = getStoredAnonymousSessionMetadata()
-  if (last?.interest_value === interest.value) return
-  syncMergedMetadata({
-    interest_type: interest.type,
-    interest_value: interest.value,
-    interest_label: interest.label,
-  })
+  const existing = getStoredBrowsingInterests()
+  if (existing.some((i) => i.value === interest.value)) return
+  const updated = [...existing, interest].slice(-MAX_INTERESTS)
+  syncMergedMetadata({ interests: JSON.stringify(updated) })
 }
 
 // Mints a short-lived, single-use anon_transfer_token for the stored guest

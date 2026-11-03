@@ -8,9 +8,8 @@
  *
  * 1. linked_sessions audit trail — every anonymous session that ever got
  *    linked to this user, appended to app_metadata.linked_sessions (never
- *    overwritten). This is the only one of the three that's a running log;
- *    it only needs session_id/user_id + device + timestamp, so there's no
- *    write-once metadata constraint to work around.
+ *    overwritten). Built here from event data, not from session metadata,
+ *    so it only needs session_id/user_id + device + timestamp.
  *
  * 2 & 3. Reads the guest session's latest metadata (anonymous session
  *    metadata can now be updated on a renewal, not just at creation — see
@@ -23,16 +22,16 @@
  *        sees what's in the cart. There is no server-side cart store keyed
  *        by this id yet; it's a correlation token only, for whenever one
  *        exists.
- *      - interest_type/interest_value/interest_label: browsing interest,
- *        always category-level (the shop page's category filter, OR a
- *        product page's own product.category — never a specific
- *        product_id, which is far less reusable as a signal and already
- *        captured anyway if the guest adds that product to cart), synced
- *        from lib/anon-session-client.ts's recordBrowsingInterest(), fired
- *        by components/store/record-browsing-interest.tsx on the
- *        shop/product pages every time the CATEGORY changes (not a running
- *        log of every page view, unlike linked_sessions above — just the
- *        latest distinct category).
+ *      - interests: every DISTINCT category the guest browsed this session
+ *        (the shop page's category filter, OR a product page's own
+ *        product.category — never a specific product_id, which is far
+ *        less reusable as a signal and already captured anyway if the
+ *        guest adds that product to cart), JSON-encoded as a single string
+ *        by lib/anon-session-client.ts's recordBrowsingInterest(), fired by
+ *        components/store/record-browsing-interest.tsx on the
+ *        shop/product pages every time the CATEGORY changes. Capped at 10
+ *        entries client-side (oldest dropped), so this grows across the
+ *        session but isn't unbounded.
  *
  * Anonymous session metadata is untrusted/unverified input — never treat it
  * as authoritative, and never store anything sensitive there.
@@ -65,15 +64,20 @@ exports.onExecutePostLogin = async (event, api) => {
     api.user.setAppMetadata("last_anonymous_cart_id", cartId)
   }
 
-  // 3. Browsing interest — always category-level, see above.
-  const interestType = metadata.interest_type
-  const interestValue = metadata.interest_value
-  if (interestType === "category" && typeof interestValue === "string" && interestValue) {
-    api.user.setAppMetadata("browsing_interest", {
-      type: interestType,
-      value: interestValue,
-      label: typeof metadata.interest_label === "string" ? metadata.interest_label : interestValue,
-    })
+  // 3. Browsing interests — always category-level, see above. Every
+  // distinct category the guest browsed, JSON-encoded as a single
+  // "interests" string (metadata values must be strings) by
+  // lib/anon-session-client.ts's recordBrowsingInterest().
+  const rawInterests = metadata.interests
+  if (typeof rawInterests === "string") {
+    try {
+      const interests = JSON.parse(rawInterests)
+      if (Array.isArray(interests) && interests.length > 0) {
+        api.user.setAppMetadata("browsing_interests", interests)
+      }
+    } catch {
+      // Untrusted input — ignore malformed metadata rather than failing login.
+    }
   }
 
   api.idToken.setCustomClaim(

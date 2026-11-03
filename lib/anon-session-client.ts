@@ -103,20 +103,31 @@ export function getStoredAnonymousAccessToken(): string | null {
   return window.localStorage.getItem(ANON_ACCESS_TOKEN_STORAGE_KEY)
 }
 
-// Serializes all calls so a second call's existingToken read always happens
-// after the first call's response (and localStorage write) has fully
-// landed. Without this, two calls fired close together (e.g. the initial
-// empty-cart sync on page load still in flight when the first item is added)
-// can both see no local token yet and both try to create a session — one
-// succeeds and sets Auth0's cookie, and by the time the other's request
-// actually reaches Auth0, that cookie makes it look like a continuation,
-// tripping "metadata cannot be provided when session_token is present" even
-// though our own request body never included session_token.
-let pendingSync: Promise<void> = Promise.resolve()
+// Serializes every call that touches /anonymous/token — syncAnonymousSession
+// AND mintAnonymousTransferToken below both go through this — so a second
+// call's existingToken/session_token read always happens after the first
+// call's response (and localStorage write) has fully landed. Auth0 rotates
+// session_token on every successful call; without this, two calls fired
+// close together (e.g. the cart's debounced renewal still in flight when
+// checkout's "verify email" mints a transfer token) can race on the SAME
+// stale session_token — one succeeds and rotates it, the other then either
+// 400s on the now-invalid token or (if it started with no local token at
+// all) both try to create a session, one succeeding and setting Auth0's
+// cookie, tripping "metadata cannot be provided when session_token is
+// present" on the other's technically-correct, session_token-less body.
+let pendingAnonSessionCall: Promise<unknown> = Promise.resolve()
+
+function serializeAnonSessionCall<T>(call: () => Promise<T>): Promise<T> {
+  const result = pendingAnonSessionCall.then(call, call)
+  pendingAnonSessionCall = result.then(
+    () => undefined,
+    () => undefined,
+  )
+  return result
+}
 
 export function syncAnonymousSession(metadata?: Record<string, string>): Promise<void> {
-  pendingSync = pendingSync.then(() => doSyncAnonymousSession(metadata))
-  return pendingSync
+  return serializeAnonSessionCall(() => doSyncAnonymousSession(metadata))
 }
 
 // Creates a new anonymous session (with metadata, if given), or renews the
@@ -257,7 +268,11 @@ export function recordBrowsingInterest(interest: BrowsingInterest): void {
 // null if there's no guest session to transfer, or the mint call fails —
 // callers should treat that as "proceed without linking" rather than block
 // the login.
-export async function mintAnonymousTransferToken(): Promise<string | null> {
+export function mintAnonymousTransferToken(): Promise<string | null> {
+  return serializeAnonSessionCall(doMintAnonymousTransferToken)
+}
+
+async function doMintAnonymousTransferToken(): Promise<string | null> {
   const domain = getDomain()
   const clientId = getClientId()
   const sessionToken = getStoredAnonymousSessionToken()

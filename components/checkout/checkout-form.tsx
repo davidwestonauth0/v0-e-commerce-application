@@ -140,7 +140,7 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
         const completeBody = (await completeRes.json()) as { redirect_url?: string }
         if (!completeRes.ok || !completeBody.redirect_url || !isMounted) return
 
-        window.location.assign(completeBody.redirect_url)
+        window.location.assign(await withAnonTransferToken(completeBody.redirect_url))
       } catch {
         // No passkey chosen, unsupported, or cancelled — nothing to do.
       }

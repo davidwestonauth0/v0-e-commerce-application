@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from "react"
 import type { CartItem } from "./types"
-import { syncAnonymousSession, getStoredAnonymousSessionToken } from "./anon-session-client"
+import { syncMergedMetadata, getStoredAnonymousSessionToken } from "./anon-session-client"
 
 interface CartContextType {
   items: CartItem[]
@@ -17,6 +17,20 @@ interface CartContextType {
 const CartContext = createContext<CartContextType | null>(null)
 
 const CART_STORAGE_KEY = "fashion-store-cart"
+// A random, opaque identifier correlated to this browser's cart — NOT the
+// cart's actual contents. Generated once and reused for the life of the
+// guest's localStorage, so the same cart is recognizable across page loads
+// without exposing what's actually in it to session metadata.
+const CART_ID_STORAGE_KEY = "fashion-store-cart-id"
+
+function getOrCreateCartId(): string {
+  let id = window.localStorage.getItem(CART_ID_STORAGE_KEY)
+  if (!id) {
+    id = crypto.randomUUID()
+    window.localStorage.setItem(CART_ID_STORAGE_KEY, id)
+  }
+  return id
+}
 
 export function CartProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<CartItem[]>([])
@@ -42,10 +56,13 @@ export function CartProvider({ children }: { children: ReactNode }) {
     }
   }, [items, isLoaded])
 
-  // Mirror the cart into the guest's Auth0 anonymous session as metadata, so
-  // it's available for personalization at signup/login (event.anonymous_session
-  // in a post-login Action). Debounced and batched — Auth0's guidance is to
-  // avoid updating anonymous session metadata on every change.
+  // Mirror a random cart_id (NOT the cart's actual contents) into the
+  // guest's Auth0 anonymous session as metadata — correlates the guest's
+  // session to their cart for personalization at signup/login
+  // (event.anonymous_session in a post-login Action can look the cart up
+  // by this id) without the session metadata itself ever revealing what's
+  // in it. Debounced and batched — Auth0's guidance is to avoid updating
+  // anonymous session metadata on every change.
   //
   // Deliberately does NOT create a session on its own for an empty cart —
   // only ever renews one that already exists (e.g. started by
@@ -57,13 +74,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     if (!isLoaded) return
     if (items.length === 0 && !getStoredAnonymousSessionToken()) return
     const timeout = setTimeout(() => {
-      syncAnonymousSession({
-        // Auth0's anonymous session metadata only accepts string values,
-        // not nested JSON (confirmed live: "data/metadata/cart must be string").
-        cart: JSON.stringify(
-          items.map((item) => ({ product_id: item.product_id, quantity: item.quantity })),
-        ),
-      })
+      syncMergedMetadata({ cart_id: getOrCreateCartId() })
     }, 2000)
     return () => clearTimeout(timeout)
   }, [items, isLoaded])

@@ -12,23 +12,27 @@
  *    it only needs session_id/user_id + device + timestamp, so there's no
  *    write-once metadata constraint to work around.
  *
- * 2 & 3. Reads whatever metadata the guest's session was CREATED with
- *    (anonymous session metadata is write-once at creation —
- *    lib/anon-session-client.ts never updates it on a renewal) out of
- *    event.anonymous_session.metadata and stamps it onto the user for
- *    personalization:
- *      - cart: pre-checkout cart, synced from lib/cart-context.tsx.
- *      - interest_type/interest_value/interest_label: first-touch browsing
- *        interest, always category-level (the shop page's category filter,
- *        OR a product page's own product.category — never a specific
+ * 2 & 3. Reads the guest session's latest metadata (anonymous session
+ *    metadata can now be updated on a renewal, not just at creation — see
+ *    lib/anon-session-client.ts's syncMergedMetadata, re-confirmed live
+ *    2026-11-03) out of event.anonymous_session.metadata and stamps it onto
+ *    the user for personalization:
+ *      - cart_id: a random identifier minted client-side the first time the
+ *        guest adds an item (lib/cart-context.tsx) — deliberately NOT the
+ *        cart's actual contents, so this Action (and app_metadata) never
+ *        sees what's in the cart. There is no server-side cart store keyed
+ *        by this id yet; it's a correlation token only, for whenever one
+ *        exists.
+ *      - interest_type/interest_value/interest_label: browsing interest,
+ *        always category-level (the shop page's category filter, OR a
+ *        product page's own product.category — never a specific
  *        product_id, which is far less reusable as a signal and already
  *        captured anyway if the guest adds that product to cart), synced
  *        from lib/anon-session-client.ts's recordBrowsingInterest(), fired
  *        by components/store/record-browsing-interest.tsx on the
- *        shop/product pages. Because metadata is write-once, this is
- *        whichever of "browsed a category" or "added to cart" happened
- *        FIRST in that guest session — never both, and never a running log
- *        of every page the guest visited (unlike linked_sessions above).
+ *        shop/product pages every time the CATEGORY changes (not a running
+ *        log of every page view, unlike linked_sessions above — just the
+ *        latest distinct category).
  *
  * Anonymous session metadata is untrusted/unverified input — never treat it
  * as authoritative, and never store anything sensitive there.
@@ -55,22 +59,13 @@ exports.onExecutePostLogin = async (event, api) => {
 
   const metadata = anonymousSession.metadata || {}
 
-  // 2. Anonymous session metadata values are strings only — the app
-  // JSON-encodes the cart before sending it, so it must be parsed back out
-  // here.
-  const rawCart = metadata.cart
-  if (typeof rawCart === "string") {
-    try {
-      const cart = JSON.parse(rawCart)
-      if (Array.isArray(cart) && cart.length > 0) {
-        api.user.setAppMetadata("last_anonymous_cart", cart)
-      }
-    } catch {
-      // Untrusted input — ignore malformed metadata rather than failing login.
-    }
+  // 2. Opaque cart correlation id — NOT cart contents, see above.
+  const cartId = metadata.cart_id
+  if (typeof cartId === "string" && cartId) {
+    api.user.setAppMetadata("last_anonymous_cart_id", cartId)
   }
 
-  // 3. First-touch browsing interest — always category-level, see above.
+  // 3. Browsing interest — always category-level, see above.
   const interestType = metadata.interest_type
   const interestValue = metadata.interest_value
   if (interestType === "category" && typeof interestValue === "string" && interestValue) {

@@ -30,9 +30,12 @@ interface PhoneProviderStatus {
   disabled?: boolean
 }
 
+type MfaPolicy = "always" | "never"
+
 interface ProvidersSnapshot {
   email: { status: EmailProviderStatus | null; error: string | null }
   phone: { status: PhoneProviderStatus | null; error: string | null }
+  mfaPolicy: { status: MfaPolicy | null; error: string | null }
 }
 
 export function ProviderToggleDebug() {
@@ -102,6 +105,28 @@ export function ProviderToggleDebug() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ target: "phone", enabled, providerId }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        setError(data?.error ?? `Failed to update (${res.status})`)
+        return
+      }
+      setSnapshot(data as ProvidersSnapshot)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update")
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function setMfaPolicy(policy: MfaPolicy) {
+    setLoading(true)
+    setError(null)
+    try {
+      const res = await fetch("/api/debug/providers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target: "mfaPolicy", policy }),
       })
       const data = await res.json()
       if (!res.ok) {
@@ -187,6 +212,31 @@ export function ProviderToggleDebug() {
                 {snapshot.phone.status?.name && (
                   <p className="mt-1 text-violet-700">name: {snapshot.phone.status.name}</p>
                 )}
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between">
+                  <span className="text-violet-700">MFA policy</span>
+                  {snapshot.mfaPolicy.error ? (
+                    <span className="text-red-700">error</span>
+                  ) : snapshot.mfaPolicy.status ? (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => setMfaPolicy(snapshot.mfaPolicy.status === "always" ? "never" : "always")}
+                      className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                        snapshot.mfaPolicy.status === "always"
+                          ? "bg-green-600 text-white hover:bg-green-700"
+                          : "bg-zinc-400 text-white hover:bg-zinc-500"
+                      } disabled:opacity-50`}
+                    >
+                      {snapshot.mfaPolicy.status === "always" ? "Always" : "Never"}
+                    </button>
+                  ) : (
+                    <span className="text-violet-700">(unknown)</span>
+                  )}
+                </div>
+                {snapshot.mfaPolicy.error && <p className="mt-1 break-all text-red-700">{snapshot.mfaPolicy.error}</p>}
               </div>
 
               <button

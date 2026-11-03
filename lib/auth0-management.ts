@@ -248,6 +248,54 @@ export async function setPhoneProviderDisabled(providerId: string, disabled: boo
   }
 }
 
+// --- Debug widget: tenant-wide MFA policy (never/always) ---
+// Backs ProviderToggleDebug. GET/PUT /guardian/policies — the array-shaped
+// tenant MFA policy endpoint: `["all-applications"]` means every login must
+// complete MFA, `[]` means MFA is never enforced tenant-wide. Confidence-
+// score-based adaptive MFA is a separate, richer policy shape this toggle
+// doesn't expose — just the on/off switch.
+
+export type MfaPolicy = "always" | "never"
+
+export async function getMfaPolicy(): Promise<MfaPolicy> {
+  const token = await getManagementApiToken()
+  const domain = getCanonicalDomain()
+
+  const res = await fetch(`https://${domain}/api/v2/guardian/policies`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { message?: string; error?: string }
+    throw new ManagementApiError(
+      err.message ?? err.error ?? `Failed to get MFA policy (${res.status})`,
+      res.status,
+    )
+  }
+  const data = (await res.json()) as string[]
+  return data.includes("all-applications") ? "always" : "never"
+}
+
+export async function setMfaPolicy(policy: MfaPolicy): Promise<void> {
+  const token = await getManagementApiToken()
+  const domain = getCanonicalDomain()
+
+  const res = await fetch(`https://${domain}/api/v2/guardian/policies`, {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(policy === "always" ? ["all-applications"] : []),
+  })
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { message?: string; error?: string }
+    throw new ManagementApiError(
+      err.message ?? err.error ?? `Failed to set MFA policy (${res.status})`,
+      res.status,
+    )
+  }
+}
+
 // --- Debug widget: toggle the database connection's identifier attributes
 // and authentication methods ---
 // Backs components/store/connection-config-debug.tsx. Deliberately does NOT

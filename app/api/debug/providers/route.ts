@@ -4,9 +4,12 @@ import {
   setEmailProviderEnabled,
   getPhoneProviderStatus,
   setPhoneProviderDisabled,
+  getMfaPolicy,
+  setMfaPolicy,
   ManagementApiError,
   type EmailProviderStatus,
   type PhoneProviderStatus,
+  type MfaPolicy,
 } from "@/lib/auth0-management"
 
 // Backs ProviderToggleDebug — flips the tenant's custom email/phone
@@ -48,11 +51,19 @@ async function loadPhoneStatus(): Promise<{ status: PhoneProviderStatus | null; 
   }
 }
 
+async function loadMfaPolicy(): Promise<{ status: MfaPolicy | null; error: string | null }> {
+  try {
+    return { status: await getMfaPolicy(), error: null }
+  } catch (err) {
+    return { status: null, error: err instanceof Error ? err.message : "Failed to load MFA policy" }
+  }
+}
+
 export async function GET() {
   if (!ALLOWED) return forbidden()
 
-  const [email, phone] = await Promise.all([loadEmailStatus(), loadPhoneStatus()])
-  return NextResponse.json({ email, phone })
+  const [email, phone, mfaPolicy] = await Promise.all([loadEmailStatus(), loadPhoneStatus(), loadMfaPolicy()])
+  return NextResponse.json({ email, phone, mfaPolicy })
 }
 
 export async function POST(request: NextRequest) {
@@ -61,6 +72,7 @@ export async function POST(request: NextRequest) {
   const body = (await request.json().catch(() => null)) as
     | { target: "email"; enabled: boolean }
     | { target: "phone"; enabled: boolean; providerId: string }
+    | { target: "mfaPolicy"; policy: MfaPolicy }
     | null
   if (!body || !("target" in body)) {
     return NextResponse.json({ error: "target and enabled are required" }, { status: 400 })
@@ -76,8 +88,10 @@ export async function POST(request: NextRequest) {
       // Phone's API uses `disabled`, the inverse of this route's `enabled` —
       // flipped here so the client only ever has to think in "enabled" terms.
       await setPhoneProviderDisabled(body.providerId, !body.enabled)
+    } else if (body.target === "mfaPolicy") {
+      await setMfaPolicy(body.policy)
     } else {
-      return NextResponse.json({ error: "target must be 'email' or 'phone'" }, { status: 400 })
+      return NextResponse.json({ error: "target must be 'email', 'phone', or 'mfaPolicy'" }, { status: 400 })
     }
   } catch (err) {
     const status = err instanceof ManagementApiError && err.status ? err.status : 500
@@ -85,6 +99,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: message }, { status })
   }
 
-  const [email, phone] = await Promise.all([loadEmailStatus(), loadPhoneStatus()])
-  return NextResponse.json({ email, phone })
+  const [email, phone, mfaPolicy] = await Promise.all([loadEmailStatus(), loadPhoneStatus(), loadMfaPolicy()])
+  return NextResponse.json({ email, phone, mfaPolicy })
 }

@@ -111,7 +111,7 @@ export function GuestSessionDebug({ isAuthenticated }: { isAuthenticated: boolea
             )}
             {snapshot.metadata && (
               <div>
-                <dt className="text-amber-700">metadata sent (at creation)</dt>
+                <dt className="text-amber-700">metadata (last synced)</dt>
                 <dd>
                   <pre className="mt-1 overflow-x-auto rounded bg-amber-950 p-2 text-amber-50">
                     {JSON.stringify(snapshot.metadata, null, 2)}

@@ -17,9 +17,9 @@
 
 const ANON_SESSION_STORAGE_KEY = "auth0_anon_session_token"
 const ANON_ACCESS_TOKEN_STORAGE_KEY = "auth0_anon_access_token"
-// The metadata actually sent on the create call — kept purely for debug
-// visibility (GuestSessionDebug). Metadata can only be set at creation (see
-// doSyncAnonymousSession below), so this is never updated on a renewal.
+// The full metadata object last successfully sent (create OR renewal) —
+// doubles as debug visibility (GuestSessionDebug) and as the base every new
+// partial contribution is merged onto, via syncMergedMetadata below.
 const ANON_SESSION_METADATA_STORAGE_KEY = "auth0_anon_session_metadata"
 
 // Requests an access token scoped for the orders API, mirroring the audience
@@ -123,16 +123,16 @@ export function syncAnonymousSession(metadata?: Record<string, string>): Promise
 // existing one. Metadata values must be strings — confirmed live against
 // Auth0 ("data/metadata/cart must be string").
 //
-// Metadata can only be set at session CREATION — confirmed live it cannot be
-// updated on an existing session ("metadata cannot be provided when
-// session_token is present" isn't a body-shape quirk, it's the actual rule).
-// Audience/scope are creation-only too, by the same logic (confirmed live:
-// a renewal body carrying them 400s) — they're baked into the session at
-// creation and implicitly reused on every renewal, so a renewal call sends
-// nothing but client_id + session_token. So: no existing session_token →
-// fresh session, send audience/scope/metadata; existing session_token →
-// renewal, send ONLY the token. The cookie is fine to send either way
-// (credentials: "include").
+// Metadata CAN now be updated on an existing session, not just at creation —
+// re-confirmed live on 2026-11-03: a renewal body carrying `metadata`
+// alongside `session_token` used to 400 with "metadata cannot be provided
+// when session_token is present"; that rejection is gone, renewal + metadata
+// now returns 200. Audience/scope remain creation-only in how THIS app uses
+// them (unchanged here) — they're baked into the session at creation and
+// implicitly reused on every renewal, so there's no need to resend them.
+// Since it's unknown whether Auth0 merges or replaces metadata on a
+// renewal, every caller here sends the FULL known metadata object (see
+// syncMergedMetadata below), not a partial patch — correct either way.
 async function doSyncAnonymousSession(metadata?: Record<string, string>): Promise<void> {
   const domain = getDomain()
   const clientId = getClientId()
@@ -140,7 +140,7 @@ async function doSyncAnonymousSession(metadata?: Record<string, string>): Promis
 
   const existingToken = getStoredAnonymousSessionToken()
   const body: Record<string, unknown> = existingToken
-    ? { client_id: clientId, session_token: existingToken }
+    ? { client_id: clientId, session_token: existingToken, ...(metadata ? { metadata } : {}) }
     : {
         client_id: clientId,
         audience: getAudience() || undefined,
@@ -176,9 +176,11 @@ async function doSyncAnonymousSession(metadata?: Record<string, string>): Promis
     if (data.access_token) {
       window.localStorage.setItem(ANON_ACCESS_TOKEN_STORAGE_KEY, data.access_token)
     }
-    // Record what was actually sent on a successful create — this is the
-    // only call shape that ever carries metadata (debug display only).
-    if (!existingToken && metadata) {
+    // Record what was actually sent on a successful call (debug display
+    // only) — also doubles as "the full metadata object this client last
+    // successfully synced", read back by syncMergedMetadata below so a new
+    // partial contribution never clobbers an earlier one.
+    if (metadata) {
       window.localStorage.setItem(ANON_SESSION_METADATA_STORAGE_KEY, JSON.stringify(metadata))
     }
     notifyAnonymousSessionChange()
@@ -189,22 +191,30 @@ async function doSyncAnonymousSession(metadata?: Record<string, string>): Promis
   }
 }
 
-// First-touch browsing-interest capture — a shop/category or product-detail
-// page visit, recorded at the CATEGORY level (not the specific product_id —
-// a product's own category is the durable, reusable personalization signal;
+// Merges `patch` into whatever metadata this client last successfully sent
+// (ANON_SESSION_METADATA_STORAGE_KEY) and syncs the FULL merged object, not
+// just `patch` — see doSyncAnonymousSession's comment on why: a renewal's
+// metadata might replace rather than merge server-side, so every call site
+// (browsing interest, cart) must always carry the complete known state
+// forward, never just its own slice.
+export function syncMergedMetadata(patch: Record<string, string>): void {
+  void syncAnonymousSession({ ...(getStoredAnonymousSessionMetadata() ?? {}), ...patch })
+}
+
+// Browsing-interest capture — a shop/category or product-detail page visit,
+// recorded at the CATEGORY level (not the specific product_id — a
+// product's own category is the durable, reusable personalization signal;
 // which single product a guest viewed once is far less useful on its own,
 // and is already captured anyway if they add it to cart). Recorded as
 // anonymous session metadata so it survives into event.anonymous_session on
 // signup (post-login-anonymous-session.js reads it from there onto the new
 // user's app_metadata).
 //
-// Metadata is creation-only (see doSyncAnonymousSession above), so this is
-// deliberately a *first-touch* signal, not a running log: once any session
-// exists — whichever came first, an interest capture or an add-to-cart —
-// its metadata is permanent for the life of that session, and every
-// subsequent call here is a no-op. That's a real product trade-off (the
-// user's SECOND category visit is never recorded), not an oversight; there
-// is no "update metadata on an existing session" to fall back to.
+// Fires once per DISTINCT category, not once per session — re-confirmed
+// live (2026-11-03) that metadata updates on an existing session's renewal
+// are now accepted, so this no longer needs the old first-touch-only
+// restriction. Dedupes against the last category actually sent (not every
+// page view of the SAME category re-syncs).
 export interface BrowsingInterest {
   type: "category"
   value: string
@@ -212,8 +222,9 @@ export interface BrowsingInterest {
 }
 
 export function recordBrowsingInterest(interest: BrowsingInterest): void {
-  if (getStoredAnonymousSessionToken()) return
-  void syncAnonymousSession({
+  const last = getStoredAnonymousSessionMetadata()
+  if (last?.interest_value === interest.value) return
+  syncMergedMetadata({
     interest_type: interest.type,
     interest_value: interest.value,
     interest_label: interest.label,

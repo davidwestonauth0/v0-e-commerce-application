@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input"
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp"
 import { toast } from "sonner"
 import { usePasskeySignup, type PasskeySignupIdentifier } from "@/hooks/use-passkey-signup"
+import { withAnonTransferToken } from "@/lib/anon-session-client"
 
 const IDENTIFIER_LABEL: Record<PasskeySignupIdentifier, string> = { email: "email", phone: "phone" }
 
@@ -45,10 +46,14 @@ export function GuestLoginPrompt({ email: initialEmail, name, onBeforeRedirect }
   const [otpCode, setOtpCode] = useState("")
   const [verificationCodes, setVerificationCodes] = useState<Partial<Record<PasskeySignupIdentifier, string>>>({})
 
-  function redirectTo(url: string) {
+  // Single choke point for all three conversion paths (passkey login,
+  // passkey signup, OTP) — must go through withAnonTransferToken, same as
+  // every other guest→authenticated redirect in this app, or the guest's
+  // cart/browsing-interest metadata never reaches the signed-in account.
+  async function redirectTo(url: string) {
     onBeforeRedirect()
     setStep("done")
-    window.location.assign(url)
+    window.location.assign(await withAnonTransferToken(url))
   }
 
   const passkeySignup = usePasskeySignup({
@@ -160,9 +165,9 @@ export function GuestLoginPrompt({ email: initialEmail, name, onBeforeRedirect }
     }
   }
 
-  function signInWithRedirect() {
+  async function signInWithRedirect() {
     onBeforeRedirect()
-    window.location.assign(`/auth/login?returnTo=${encodeURIComponent(buildReturnTo())}`)
+    window.location.assign(await withAnonTransferToken(`/auth/login?returnTo=${encodeURIComponent(buildReturnTo())}`))
   }
 
   if (step === "done") {

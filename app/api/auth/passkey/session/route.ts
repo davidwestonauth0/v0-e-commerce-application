@@ -81,6 +81,16 @@ export async function GET(request: NextRequest) {
     )
   }
 
+  // Temporary diagnostic #2 — bypasses the SDK entirely: builds a plain
+  // redirect Response ourselves to check whether a Location header
+  // containing "anon_transfer_token" is mishandled regardless of what
+  // produces it (ruling the SDK in or out).
+  if (searchParams.has("__debug_redirect")) {
+    const testUrl = new URL("https://example.com/test")
+    Object.entries(authorizationParameters).forEach(([k, v]) => testUrl.searchParams.set(k, v))
+    return new Response(null, { status: 307, headers: { Location: testUrl.toString() } })
+  }
+
   return auth0.startInteractiveLogin({
     authorizationParameters,
     returnTo,

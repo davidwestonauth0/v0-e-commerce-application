@@ -59,14 +59,30 @@ export async function GET(request: NextRequest) {
 
   const codeChallenge = await sha256Base64Url(cv)
 
+  const authorizationParameters: Record<string, string> = {
+    session_transfer_token: stt,
+    code_challenge: codeChallenge,
+    code_challenge_method: "S256",
+    correlation_id: correlationId,
+    ...(anonTransferToken ? { anon_transfer_token: anonTransferToken } : {}),
+  }
+
+  // Temporary diagnostic — remove once the anon_transfer_token investigation
+  // concludes. Shows exactly what this route constructed BEFORE handing off
+  // to auth0.startInteractiveLogin(), to isolate whether a disappearance
+  // happens in our own code or inside the SDK call.
+  if (searchParams.has("__debug_echo")) {
+    return new Response(
+      JSON.stringify({
+        anonTransferTokenRaw: anonTransferToken,
+        authorizationParameters,
+      }),
+      { headers: { "Content-Type": "application/json" } },
+    )
+  }
+
   return auth0.startInteractiveLogin({
-    authorizationParameters: {
-      session_transfer_token: stt,
-      code_challenge: codeChallenge,
-      code_challenge_method: "S256",
-      correlation_id: correlationId,
-      ...(anonTransferToken ? { anon_transfer_token: anonTransferToken } : {}),
-    },
+    authorizationParameters,
     returnTo,
   })
 }

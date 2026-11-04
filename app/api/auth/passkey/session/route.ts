@@ -91,6 +91,24 @@ export async function GET(request: NextRequest) {
     return new Response(null, { status: 307, headers: { Location: testUrl.toString() } })
   }
 
+  // Temporary diagnostic #3 — actually calls the real SDK function, but
+  // instead of serving its Response as our own route's redirect, reads
+  // the Location header IT produced and reports it as JSON. Isolates
+  // whether startInteractiveLogin's own output is already missing the
+  // param internally, vs. something mangling an otherwise-correct
+  // Response when Next.js/Vercel actually serves it.
+  if (searchParams.has("__debug_sdk")) {
+    const sdkResponse = await auth0.startInteractiveLogin({ authorizationParameters, returnTo })
+    return new Response(
+      JSON.stringify({
+        sdkResponseLocation: sdkResponse instanceof Response ? sdkResponse.headers.get("location") : null,
+        sdkResponseType: typeof sdkResponse,
+        isResponse: sdkResponse instanceof Response,
+      }),
+      { headers: { "Content-Type": "application/json" } },
+    )
+  }
+
   return auth0.startInteractiveLogin({
     authorizationParameters,
     returnTo,

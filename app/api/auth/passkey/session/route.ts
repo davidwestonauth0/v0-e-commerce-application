@@ -99,8 +99,16 @@ export async function GET(request: NextRequest) {
   // Response when Next.js/Vercel actually serves it.
   if (searchParams.has("__debug_sdk")) {
     const sdkResponse = await auth0.startInteractiveLogin({ authorizationParameters, returnTo })
+    let sdkVersion: string | null = null
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      sdkVersion = (require("@auth0/nextjs-auth0/package.json") as { version: string }).version
+    } catch (err) {
+      sdkVersion = `error: ${err instanceof Error ? err.message : String(err)}`
+    }
     return new Response(
       JSON.stringify({
+        sdkVersion,
         sdkResponseLocation: sdkResponse instanceof Response ? sdkResponse.headers.get("location") : null,
         sdkResponseType: typeof sdkResponse,
         isResponse: sdkResponse instanceof Response,

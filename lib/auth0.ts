@@ -44,22 +44,29 @@ export const auth0 = isAuth0Configured
       useDPoP,
       enableTelemetry: false,
       sessionStore: authSessionStore,
-      // Confirmed live (2026-11-03): without PAR, a long custom
-      // authorizationParameters value (specifically anon_transfer_token —
-      // a full JWE, 500+ chars — attached by
+      // NOT pushedAuthorizationRequests — tried and REVERTED 2026-11-04.
+      // It does fix the Vercel header-length issue below, but it's
+      // unverified whether Auth0's session_transfer_token (native-to-web
+      // SSO) is actually honored when delivered via a resolved PAR
+      // request_uri rather than directly on /authorize — and this flag is
+      // global, so enabling it silently moved EVERY startInteractiveLogin
+      // call (including the session-transfer-token-bearing one in
+      // app/api/auth/passkey/session/route.ts) onto PAR tenant-wide, not
+      // just the long-token case. Confirmed via a live PAR-redirect-then-
+      // follow test that an invalid session_transfer_token produces an
+      // ambiguous result (falls through to a normal login screen) either
+      // way, so this couldn't be verified safe without a real token. Do
+      // not re-enable without confirming Auth0 actually processes
+      // session_transfer_token from a PAR-resolved request object.
+      //
+      // The actual bug this was fixing: a long custom authorizationParameters
+      // value (anon_transfer_token, a ~700-char JWE, attached by
       // app/api/auth/passkey/session/route.ts) silently disappears from the
       // Location header of the /authorize redirect ONLY on Vercel, not on a
       // local Node server running the identical code — reproduced side by
-      // side against the same deployed route. Short custom params
-      // (correlation_id, session_transfer_token) survive fine; only the
-      // long one doesn't, pointing at a Vercel-side limit on individual
-      // response header *value* length, not anything in this app's code or
-      // the SDK (both independently verified correct). PAR moves the whole
-      // authorizationParameters payload to a server-to-server POST to
-      // /oauth/par instead, so the browser redirect only ever carries a
-      // short request_uri — sidesteps the limit entirely. Tenant confirmed
-      // to advertise pushed_authorization_request_endpoint.
-      pushedAuthorizationRequests: true,
+      // side against the same deployed route, confirmed NOT a length
+      // threshold (even an 8-char value was dropped) — see PR discussion /
+      // conversation log, not yet re-diagnosed.
       authorizationParameters: {
         audience: ORDERS_AUDIENCE || undefined,
         // TEST: online_access instead of offline_access, to see live

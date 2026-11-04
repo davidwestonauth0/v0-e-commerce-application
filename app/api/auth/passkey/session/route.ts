@@ -102,7 +102,11 @@ export async function GET(request: NextRequest) {
     let sdkVersion: string | null = null
     try {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
-      sdkVersion = (require("@auth0/nextjs-auth0/package.json") as { version: string }).version
+      const fs = require("fs")
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const path = require("path")
+      const pkgPath = path.join(process.cwd(), "node_modules", "@auth0", "nextjs-auth0", "package.json")
+      sdkVersion = JSON.parse(fs.readFileSync(pkgPath, "utf8")).version
     } catch (err) {
       sdkVersion = `error: ${err instanceof Error ? err.message : String(err)}`
     }

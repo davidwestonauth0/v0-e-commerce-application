@@ -2,73 +2,71 @@
 
 import { useEffect, useState } from "react"
 import { decodeJwt } from "jose"
-import {
-  getStoredAnonymousSessionToken,
-  getStoredAnonymousAccessToken,
-  getStoredAnonymousSessionMetadata,
-  getLastAnonymousSessionError,
-  endAnonymousSession,
-  onAnonymousSessionChange,
-} from "@/lib/anon-session-client"
+import { endAnonymousSession, onAnonymousSessionChange } from "@/lib/anon-session-client"
 import { TokenValue } from "@/components/store/debug-token-value"
 
-// Visible-when-present widget for watching the Anonymous Sessions flow
-// (lib/anon-session-client.ts) actually happen — session_token creation/
-// renewal, the derived guest id, and the orders-scoped access token — without
-// digging through localStorage/Network tab by hand. Decodes client-side only;
-// both tokens are already in this browser's own localStorage, so this adds
-// no new exposure (same reasoning as kiosk-app.tsx's decodeFirstName).
+// Visible-when-present widget for watching the anonymous session.
+// After the migration to @auth0/nextjs-auth0's native anonymous session
+// mechanism (lib/auth0.ts anonymousSession.enabled), the auth0_anon cookie is
+// httpOnly/server-side, so we fetch session info from /api/debug/anonymous-session
+// rather than reading it directly from browser storage.
 //
-// Hidden entirely unless NEXT_PUBLIC_SHOW_DEBUG_WIDGETS is unset or "true" —
-// set to "false" for a clean demo/screenshot without removing the component.
+// Hidden entirely unless NEXT_PUBLIC_SHOW_DEBUG_WIDGETS is unset or "true".
 const SHOW_DEBUG_WIDGETS = process.env.NEXT_PUBLIC_SHOW_DEBUG_WIDGETS !== "false"
 
 interface GuestSessionSnapshot {
-  sessionToken: string | null
   accessToken: string | null
   guestId: string | null
   accessTokenExpiresAt: number | null
-  metadata: Record<string, string> | null
-  lastError: { status: number; body: unknown } | null
+  metadata: Record<string, unknown> | null
 }
 
-function readSnapshot(): GuestSessionSnapshot {
-  const sessionToken = getStoredAnonymousSessionToken()
-  const accessToken = getStoredAnonymousAccessToken()
-  const metadata = getStoredAnonymousSessionMetadata()
+async function fetchSnapshot(): Promise<GuestSessionSnapshot | null> {
+  try {
+    const res = await fetch("/api/debug/anonymous-session")
+    if (!res.ok) return null
+    const data = await res.json() as { session?: { access_token?: string; metadata?: Record<string, unknown> } | null }
+    if (!data.session) return null
+    const { access_token, metadata } = data.session
 
-  let guestId: string | null = null
-  let accessTokenExpiresAt: number | null = null
-  if (accessToken) {
-    try {
-      const claims = decodeJwt(accessToken) as { sub?: string; exp?: number }
-      guestId = claims.sub ?? null
-      accessTokenExpiresAt = claims.exp ?? null
-    } catch {
-      // Not decodable — leave fields null rather than throwing.
+    let guestId: string | null = null
+    let accessTokenExpiresAt: number | null = null
+    if (access_token) {
+      try {
+        const claims = decodeJwt(access_token) as { sub?: string; exp?: number }
+        guestId = claims.sub ?? null
+        accessTokenExpiresAt = claims.exp ?? null
+      } catch {
+        // Not decodable — leave null.
+      }
     }
+    return { accessToken: access_token ?? null, guestId, accessTokenExpiresAt, metadata: metadata ?? null }
+  } catch {
+    return null
   }
-
-  return { sessionToken, accessToken, guestId, accessTokenExpiresAt, metadata, lastError: getLastAnonymousSessionError() }
 }
 
 export function GuestSessionDebug({ isAuthenticated }: { isAuthenticated: boolean }) {
   const [open, setOpen] = useState(false)
   const [snapshot, setSnapshot] = useState<GuestSessionSnapshot | null>(null)
+  const [loading, setLoading] = useState(false)
+
+  async function load() {
+    setLoading(true)
+    setSnapshot(await fetchSnapshot())
+    setLoading(false)
+  }
 
   useEffect(() => {
-    setSnapshot(readSnapshot())
-    return onAnonymousSessionChange(() => setSnapshot(readSnapshot()))
-  }, [])
+    if (!SHOW_DEBUG_WIDGETS || isAuthenticated) return
+    void load()
+    return onAnonymousSessionChange(() => void load())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthenticated])
 
   if (!SHOW_DEBUG_WIDGETS) return null
-  // A guest session is only relevant pre-login — once signed in, it's been
-  // (or is about to be) torn down by AnonymousSessionCleanup.
   if (isAuthenticated) return null
-  // Still show the widget on a failed CREATE call (no session_token yet,
-  // but a real error to surface) — only hide when there's genuinely
-  // nothing to say.
-  if (!snapshot?.sessionToken && !snapshot?.lastError) return null
+  if (!snapshot && !loading) return null
 
   return (
     <div className="fixed bottom-6 left-6 z-50 font-mono text-xs">
@@ -80,65 +78,47 @@ export function GuestSessionDebug({ isAuthenticated }: { isAuthenticated: boolea
               ✕
             </button>
           </div>
-          <dl className="space-y-1.5">
-            <div>
-              <dt className="text-amber-700">guest id (sub)</dt>
-              <dd className="break-all">{snapshot.guestId ?? "(no access token yet)"}</dd>
-            </div>
-            {snapshot.sessionToken && (
+          {!snapshot ? (
+            <p className="text-amber-700">{loading ? "Loading…" : "No session"}</p>
+          ) : (
+            <dl className="space-y-1.5">
               <div>
-                <dt className="text-amber-700">session_token</dt>
+                <dt className="text-amber-700">guest id (sub)</dt>
+                <dd className="break-all">{snapshot.guestId ?? "(no access token)"}</dd>
+              </div>
+              <div>
+                <dt className="text-amber-700">access_token</dt>
                 <dd className="break-all">
-                  <TokenValue token={snapshot.sessionToken} linkClassName="hover:text-amber-700" />
+                  {snapshot.accessToken ? (
+                    <TokenValue token={snapshot.accessToken} linkClassName="hover:text-amber-700" />
+                  ) : (
+                    "(none)"
+                  )}
                 </dd>
               </div>
-            )}
-            <div>
-              <dt className="text-amber-700">access_token</dt>
-              <dd className="break-all">
-                {snapshot.accessToken ? (
-                  <TokenValue token={snapshot.accessToken} linkClassName="hover:text-amber-700" />
-                ) : (
-                  "(none)"
-                )}
-              </dd>
-            </div>
-            {snapshot.accessTokenExpiresAt && (
-              <div>
-                <dt className="text-amber-700">access_token expires</dt>
-                <dd>{new Date(snapshot.accessTokenExpiresAt * 1000).toLocaleTimeString()}</dd>
-              </div>
-            )}
-            {snapshot.metadata && (
-              <div>
-                <dt className="text-amber-700">metadata (last synced)</dt>
-                <dd>
-                  <pre className="mt-1 overflow-x-auto rounded bg-amber-950 p-2 text-amber-50">
-                    {JSON.stringify(snapshot.metadata, null, 2)}
-                  </pre>
-                </dd>
-              </div>
-            )}
-            {snapshot.lastError && (
-              <div>
-                <dt className="text-red-700">last /anonymous/token error</dt>
-                <dd>
-                  <pre className="mt-1 overflow-x-auto rounded bg-red-950 p-2 text-red-50">
-                    {JSON.stringify(
-                      { status: snapshot.lastError.status, response: snapshot.lastError.body },
-                      null,
-                      2,
-                    )}
-                  </pre>
-                </dd>
-              </div>
-            )}
-          </dl>
+              {snapshot.accessTokenExpiresAt && (
+                <div>
+                  <dt className="text-amber-700">access_token expires</dt>
+                  <dd>{new Date(snapshot.accessTokenExpiresAt * 1000).toLocaleTimeString()}</dd>
+                </div>
+              )}
+              {snapshot.metadata && (
+                <div>
+                  <dt className="text-amber-700">metadata</dt>
+                  <dd>
+                    <pre className="mt-1 overflow-x-auto rounded bg-amber-950 p-2 text-amber-50">
+                      {JSON.stringify(snapshot.metadata, null, 2)}
+                    </pre>
+                  </dd>
+                </div>
+              )}
+            </dl>
+          )}
           <button
             type="button"
             onClick={async () => {
               await endAnonymousSession()
-              setSnapshot(readSnapshot())
+              await load()
             }}
             className="mt-3 w-full rounded-md border border-amber-400 bg-amber-100 px-2 py-1 text-amber-950 hover:bg-amber-200"
           >
@@ -151,7 +131,7 @@ export function GuestSessionDebug({ isAuthenticated }: { isAuthenticated: boolea
           onClick={() => setOpen(true)}
           className="rounded-full border border-amber-300 bg-amber-50 px-3 py-1.5 text-amber-950 shadow-lg hover:bg-amber-100"
         >
-          {snapshot?.lastError ? "⚠️ guest session" : "🕵️ guest session"}
+          🕵️ guest session
         </button>
       )}
     </div>

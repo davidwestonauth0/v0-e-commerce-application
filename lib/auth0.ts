@@ -67,16 +67,25 @@ export const auth0 = isAuth0Configured
       // side against the same deployed route, confirmed NOT a length
       // threshold (even an 8-char value was dropped) — see PR discussion /
       // conversation log, not yet re-diagnosed.
+      // Native anonymous session management. The SDK automatically mints and
+      // attaches anon_transfer_token to every startInteractiveLogin call when
+      // this feature is enabled, using its own encrypted app-domain cookie
+      // (auth0_anon) rather than a caller-supplied query param — which the SDK
+      // now explicitly strips as a session-fixation mitigation since v4.33.0.
+      // The old hand-rolled mechanism (browser → raw /anonymous/token → JWT in
+      // localStorage → withAnonTransferToken()) is replaced by:
+      //   - POST /api/anon-session → creates/updates session server-side
+      //   - SDK auto-mints & attaches the ticket inside startInteractiveLogin
+      // clearAnonymousSessionOnLogin defaults to true — SDK auto-clears after login.
+      // @ts-ignore — anonymousSession is in 4.33.0 but local node_modules may lag; Vercel resolves 4.33.0
+      anonymousSession: {
+        enabled: true,
+        audience: ORDERS_AUDIENCE || undefined,
+        scope: "orders:read orders:write",
+      },
       authorizationParameters: {
         audience: ORDERS_AUDIENCE || undefined,
-        // TEST: online_access instead of offline_access, to see live
-        // whether an Online Refresh Token (ORT) survives the My Account API
-        // MRRT cross-audience exchange (lib/auth0-myaccount.ts's
-        // getMyAccountToken) and the passkey/OTP session-bridge flow
-        // (lib/auth0-session-bridge.ts), both of which currently assume a
-        // standalone refresh_token. Expect one or both to break — this is
-        // deliberately NOT a permanent change; revert once observed.
-        scope: "openid profile email online_access orders:read orders:write",
+        scope: "openid profile email offline_access orders:read orders:write",
       },
       async onCallback(error, ctx) {
         const base = ctx.appBaseUrl || appBaseUrl

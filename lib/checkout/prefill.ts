@@ -182,11 +182,8 @@ export async function buildSignupUrl(form: CheckoutFormSnapshot): Promise<string
   if (form.email) {
     params.set("login_hint", form.email)
   }
-  const { mintAnonymousTransferToken } = await import("@/lib/anon-session-client")
-  const transferToken = await mintAnonymousTransferToken()
-  if (transferToken) {
-    params.set("anon_transfer_token", transferToken)
-  }
+  // anon_transfer_token is now minted server-side automatically by
+  // @auth0/nextjs-auth0's startInteractiveLogin (anonymousSession.enabled).
   return `/auth/login?${params.toString()}`
 }
 

@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from "react"
 import type { CartItem } from "./types"
-import { syncMergedMetadata, getStoredAnonymousSessionToken } from "./anon-session-client"
+import { syncMergedMetadata } from "./anon-session-client"
 
 interface CartContextType {
   items: CartItem[]
@@ -72,7 +72,9 @@ export function CartProvider({ children }: { children: ReactNode }) {
   // a guest session before the visitor has shown any actual interest.
   useEffect(() => {
     if (!isLoaded) return
-    if (items.length === 0 && !getStoredAnonymousSessionToken()) return
+    // Only sync when cart has items — don't eagerly create an anonymous session
+    // for an empty cart (would fire on every page load wrapping CartProvider).
+    if (items.length === 0) return
     const timeout = setTimeout(() => {
       syncMergedMetadata({ cart_id: getOrCreateCartId() })
     }, 2000)

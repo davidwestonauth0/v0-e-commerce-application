@@ -1,17 +1,16 @@
 "use client"
 
 import { useEffect } from "react"
-import { endAnonymousSession, getStoredAnonymousSessionToken } from "@/lib/anon-session-client"
+import { endAnonymousSession } from "@/lib/anon-session-client"
 
-// Auth0 doesn't auto-invalidate an anonymous session once the guest logs in
-// — close it out explicitly. Runs client-side (not in the login callback)
-// because the session token lives in localStorage, which a server component
-// can't read.
+// @auth0/nextjs-auth0 (≥4.33.0) automatically clears the auth0_anon cookie on
+// login (clearAnonymousSessionOnLogin defaults to true), so this component is
+// effectively a no-op for the cookie itself. We still call endAnonymousSession()
+// to clear our own client-side metadata cache on sign-in.
 export function AnonymousSessionCleanup({ isAuthenticated }: { isAuthenticated: boolean }) {
   useEffect(() => {
     if (!isAuthenticated) return
-    if (!getStoredAnonymousSessionToken()) return
-    endAnonymousSession()
+    void endAnonymousSession()
   }, [isAuthenticated])
 
   return null

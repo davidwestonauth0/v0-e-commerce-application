@@ -318,6 +318,10 @@ export interface ConnectionConfigStatus {
   attributes: {
     email: {
       identifierActive: boolean
+      // EA field (options.attributes.email.identifier.default_method) — which
+      // method is used by default when email is the login identifier and
+      // more than one is enabled on the connection.
+      defaultMethod: "password" | "email_otp"
       verificationMethod: "link" | "otp"
       signupStatus: SignupStatus
       signupVerificationActive: boolean
@@ -325,6 +329,8 @@ export interface ConnectionConfigStatus {
     }
     phoneNumber: {
       identifierActive: boolean
+      // EA field (options.attributes.phone_number.identifier.default_method).
+      defaultMethod: "password" | "phone_otp"
       signupStatus: SignupStatus
       signupVerificationActive: boolean
       profileRequired: boolean
@@ -383,6 +389,7 @@ function toConnectionConfigStatus(conn: RawConnection): ConnectionConfigStatus {
     attributes: {
       email: {
         identifierActive: email.identifier?.active ?? true,
+        defaultMethod: email.identifier?.default_method ?? "password",
         verificationMethod: email.verification_method ?? "link",
         signupStatus: email.signup?.status ?? "required",
         signupVerificationActive: email.signup?.verification?.active ?? true,
@@ -390,6 +397,7 @@ function toConnectionConfigStatus(conn: RawConnection): ConnectionConfigStatus {
       },
       phoneNumber: {
         identifierActive: phoneNumber.identifier?.active ?? false,
+        defaultMethod: phoneNumber.identifier?.default_method ?? "password",
         signupStatus: phoneNumber.signup?.status ?? "inactive",
         signupVerificationActive: phoneNumber.signup?.verification?.active ?? false,
         profileRequired: phoneNumber.profile_required ?? false,
@@ -476,6 +484,20 @@ export function setConnectionEmailVerificationMethod(
   verificationMethod: "link" | "otp",
 ): Promise<ConnectionConfigStatus> {
   return updateConnectionAttribute("email", (cur) => ({ ...cur, verification_method: verificationMethod }))
+}
+
+export function setConnectionEmailDefaultMethod(defaultMethod: "password" | "email_otp"): Promise<ConnectionConfigStatus> {
+  return updateConnectionAttribute("email", (cur) => ({
+    ...cur,
+    identifier: { ...cur.identifier, default_method: defaultMethod },
+  }))
+}
+
+export function setConnectionPhoneDefaultMethod(defaultMethod: "password" | "phone_otp"): Promise<ConnectionConfigStatus> {
+  return updateConnectionAttribute("phone_number", (cur) => ({
+    ...cur,
+    identifier: { ...cur.identifier, default_method: defaultMethod },
+  }))
 }
 
 export function setConnectionSignupStatus(

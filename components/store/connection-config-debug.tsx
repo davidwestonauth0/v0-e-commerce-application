@@ -26,6 +26,7 @@ interface ConnectionConfigStatus {
   attributes: {
     email: {
       identifierActive: boolean
+      defaultMethod: "password" | "email_otp"
       verificationMethod: "link" | "otp"
       signupStatus: SignupStatus
       signupVerificationActive: boolean
@@ -33,6 +34,7 @@ interface ConnectionConfigStatus {
     }
     phoneNumber: {
       identifierActive: boolean
+      defaultMethod: "password" | "phone_otp"
       signupStatus: SignupStatus
       signupVerificationActive: boolean
       profileRequired: boolean
@@ -216,6 +218,17 @@ export function ConnectionConfigDebug() {
                     />
                   </div>
                   <div className="flex items-center justify-between">
+                    <span>Default auth method</span>
+                    <Select
+                      value={status.attributes.email.defaultMethod}
+                      options={[
+                        { value: "password", label: "Password" },
+                        { value: "email_otp", label: "Email OTP" },
+                      ]}
+                      onChange={(v) => post({ target: "emailDefaultMethod", defaultMethod: v })}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between">
                     <span>Verification method</span>
                     <Select
                       value={status.attributes.email.verificationMethod}
@@ -276,6 +289,17 @@ export function ConnectionConfigDebug() {
                     />
                   </div>
                   <div className="flex items-center justify-between">
+                    <span>Default auth method</span>
+                    <Select
+                      value={status.attributes.phoneNumber.defaultMethod}
+                      options={[
+                        { value: "password", label: "Password" },
+                        { value: "phone_otp", label: "Phone OTP" },
+                      ]}
+                      onChange={(v) => post({ target: "phoneDefaultMethod", defaultMethod: v })}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between">
                     <span>Allow signup</span>
                     <Select
                       value={status.attributes.phoneNumber.signupStatus}
@@ -313,6 +337,9 @@ export function ConnectionConfigDebug() {
               </div>
 
               <div>
+                {/* No "Default auth method" control here — unlike email/phone_number,
+                    username.identifier has no default_method field in the Management
+                    API; username-based login only ever goes through password. */}
                 <p className="mb-1 font-semibold text-violet-800">Username attribute</p>
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">

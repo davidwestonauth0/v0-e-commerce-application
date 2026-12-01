@@ -4,6 +4,8 @@ import {
   setConnectionAuthMethodEnabled,
   setConnectionIdentifierActive,
   setConnectionEmailVerificationMethod,
+  setConnectionEmailDefaultMethod,
+  setConnectionPhoneDefaultMethod,
   setConnectionSignupStatus,
   setConnectionSignupVerificationActive,
   setConnectionAttributeProfileRequired,
@@ -38,6 +40,8 @@ type PostBody =
   | { target: "authMethod"; method: "password" | "passkey" | "email_otp" | "phone_otp"; enabled: boolean }
   | { target: "identifierActive"; attribute: "email" | "phone_number" | "username"; active: boolean }
   | { target: "emailVerificationMethod"; verificationMethod: "link" | "otp" }
+  | { target: "emailDefaultMethod"; defaultMethod: "password" | "email_otp" }
+  | { target: "phoneDefaultMethod"; defaultMethod: "password" | "phone_otp" }
   | { target: "signupStatus"; attribute: "email" | "phone_number" | "username"; status: SignupStatus }
   | { target: "signupVerificationActive"; attribute: "email" | "phone_number"; active: boolean }
   | { target: "profileRequired"; attribute: "email" | "phone_number" | "username"; profileRequired: boolean }
@@ -61,6 +65,12 @@ export async function POST(request: NextRequest) {
         break
       case "emailVerificationMethod":
         status = await setConnectionEmailVerificationMethod(body.verificationMethod)
+        break
+      case "emailDefaultMethod":
+        status = await setConnectionEmailDefaultMethod(body.defaultMethod)
+        break
+      case "phoneDefaultMethod":
+        status = await setConnectionPhoneDefaultMethod(body.defaultMethod)
         break
       case "signupStatus":
         status = await setConnectionSignupStatus(body.attribute, body.status)

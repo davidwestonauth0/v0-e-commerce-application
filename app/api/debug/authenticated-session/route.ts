@@ -36,13 +36,15 @@ export async function GET() {
 
   // MRRT: exchanges the SAME refresh token this session already holds for
   // an access token on a different audience (the My Account API) — real
-  // cross-audience exchange, not a simulation, so this does mint a fresh
-  // token on every call (see getMyAccountToken's `refresh: true`).
+  // cross-audience exchange, not a simulation, so this passes refresh: true
+  // explicitly to mint a fresh token on every call (getMyAccountToken
+  // defaults to false everywhere else, to avoid doing this on every normal
+  // My Account API request too).
   let mrrtToken: string | null = null
   let mrrtAudience: string | null = null
   let mrrtError: string | null = null
   try {
-    mrrtToken = await getMyAccountToken()
+    mrrtToken = await getMyAccountToken(undefined, true)
     mrrtAudience = getMyAccountAudience()
   } catch (err) {
     mrrtError = err instanceof Error ? err.message : String(err)

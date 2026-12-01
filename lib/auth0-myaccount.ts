@@ -106,17 +106,27 @@ function getBaseUrl(): string {
   }
 }
 
-// Exported (also) for /api/debug/authenticated-session — this IS the MRRT
-// cross-audience exchange (refresh: true forces it every call rather than
-// reusing a cached same-audience token), so it's the real thing to show in
-// the debug widget, not a simulation of it.
-export async function getMyAccountToken(scope: string = AUTH_METHODS_SCOPES): Promise<string> {
+// [refresh] defaults to false — let the SDK's normal token cache serve
+// repeat calls for the same (audience, scope) instead of forcing a brand new
+// refresh-token exchange every time. /api/debug/authenticated-session passes
+// refresh: true explicitly, since that widget's whole point is to show a
+// live MRRT exchange happening, not a cached token. Every other caller
+// (authentication-methods, connected-accounts, profile, consents) just wants
+// a valid token — forcing refresh: true unconditionally here used to mean
+// every My Account API call on every page load re-exchanged the refresh
+// token, which is what was flooding the tenant log stream with "Successful
+// Refresh Token exchange" entries on /account (5+ calls per render, every
+// render).
+export async function getMyAccountToken(
+  scope: string = AUTH_METHODS_SCOPES,
+  refresh: boolean = false,
+): Promise<string> {
   if (!auth0) throw new MyAccountApiError("Auth0 is not configured")
   try {
     const result = await auth0.getAccessToken({
       audience: getAudience(),
       scope,
-      refresh: true,
+      refresh,
     })
     return result.token
   } catch (err) {
@@ -137,8 +147,9 @@ async function callMyAccountApi(
   path: string,
   init?: { method?: string; headers?: Record<string, string>; body?: string },
   scope?: string,
+  refresh?: boolean,
 ): Promise<Response> {
-  const accessToken = await getMyAccountToken(scope)
+  const accessToken = await getMyAccountToken(scope, refresh)
   const keyPair = await getWebDpopKeyPair()
   const dpop = DPoP(
     {} as Parameters<typeof DPoP>[0],
@@ -162,36 +173,51 @@ async function callMyAccountApi(
       { DPoP: dpop },
     )
 
+  // Shared so a WWWAuthenticateChallengeError on the DPoP-nonce retry below
+  // gets the same diagnostic logging + MyAccountApiError wrapping as one on
+  // the first attempt, instead of escaping as oauth4webapi's raw, generic
+  // "server responded with a challenge in the WWW-Authenticate HTTP Header"
+  // — which is what reached the UI before this was factored out: the retry's
+  // `return await send()` had no catch of its own, so a *second* failure
+  // (e.g. insufficient_scope, once the DPoP nonce itself was no longer the
+  // problem) skipped the wrapping logic entirely.
+  async function handleChallenge(err: WWWAuthenticateChallengeError): Promise<never> {
+    const claims = decodeJwtClaims(accessToken)
+    const expectedAud = getAudience()
+    const expectedJkt = keyPair.publicJwk
+      ? await (await import("jose")).calculateJwkThumbprint(keyPair.publicJwk)
+      : null
+    const cnf = (claims?.cnf as { jkt?: string } | undefined) ?? undefined
+    console.error("[my-account] token rejected", {
+      challenge: describeChallenge(err),
+      aud: claims?.aud,
+      expectedAud,
+      scope: claims?.scope,
+      cnfJkt: cnf?.jkt ?? null,
+      expectedJkt,
+      iss: claims?.iss,
+      exp: claims?.exp,
+    })
+    throw new MyAccountApiError(
+      `My Account API rejected the token: ${describeChallenge(err)}`,
+      err.response.status,
+    )
+  }
+
   try {
     return await send()
   } catch (err) {
     // Auth0 may demand a fresh DPoP nonce on the first request. The DPoP
     // handle has now learned the nonce — retry once.
     if (isDPoPNonceError(err)) {
-      return await send()
+      try {
+        return await send()
+      } catch (retryErr) {
+        if (retryErr instanceof WWWAuthenticateChallengeError) return handleChallenge(retryErr)
+        throw retryErr
+      }
     }
-    if (err instanceof WWWAuthenticateChallengeError) {
-      const claims = decodeJwtClaims(accessToken)
-      const expectedAud = getAudience()
-      const expectedJkt = keyPair.publicJwk
-        ? await (await import("jose")).calculateJwkThumbprint(keyPair.publicJwk)
-        : null
-      const cnf = (claims?.cnf as { jkt?: string } | undefined) ?? undefined
-      console.error("[my-account] token rejected", {
-        challenge: describeChallenge(err),
-        aud: claims?.aud,
-        expectedAud,
-        scope: claims?.scope,
-        cnfJkt: cnf?.jkt ?? null,
-        expectedJkt,
-        iss: claims?.iss,
-        exp: claims?.exp,
-      })
-      throw new MyAccountApiError(
-        `My Account API rejected the token: ${describeChallenge(err)}`,
-        err.response.status,
-      )
-    }
+    if (err instanceof WWWAuthenticateChallengeError) return handleChallenge(err)
     throw err
   }
 }

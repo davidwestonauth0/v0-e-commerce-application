@@ -71,6 +71,13 @@ export const CA_SCOPES = [
   "delete:me:connected_accounts",
 ].join(" ")
 
+export const PROFILE_SCOPES = ["read:me:profile", "update:me:profile"].join(" ")
+
+// Consents is read-only — the My Account API has no delete/revoke-consent
+// endpoint (revoking a grant is still a Management API operation, out of
+// scope for this user-facing widget).
+export const CONSENTS_SCOPES = "read:me:consents"
+
 // The My Account API is registered against the tenant's canonical domain
 // (e.g. https://your-tenant.eu.auth0.com/me/) even when the app uses a custom
 // domain for sign-in. Honour an explicit override; otherwise fall back to the
@@ -530,4 +537,96 @@ export async function deleteConnectedAccount(id: string): Promise<void> {
       res.status,
     )
   }
+}
+
+// ── Profile ───────────────────────────────────────────────────────────────
+
+export interface ProfilePolicyEntry {
+  access: "read_write" | "read_only"
+  source: "user" | "idp" | "system"
+  // Only present when access is "read_only".
+  reason?: string
+}
+
+// Keyed by RFC 6901 JSON Pointer, e.g. "/email" — per-field read/write
+// eligibility, since a social/enterprise-sourced field (source: "idp") is
+// often read-only even though the shape below makes it look editable.
+export type ProfilePolicy = Record<string, ProfilePolicyEntry>
+
+export interface Profile {
+  given_name?: string
+  family_name?: string
+  name?: string
+  nickname?: string
+  picture?: string
+  // Read-only here — managed via /me/v1/identifiers, which this app doesn't
+  // yet integrate; email/phone/username changes go through the existing
+  // Auth0 Universal Login / Management API flows instead.
+  email?: string
+  email_verified?: boolean
+  phone_number?: string
+  phone_verified?: boolean
+  username?: string
+  created_at?: string
+  updated_at?: string
+  user_id?: string
+  profile_policy?: ProfilePolicy
+}
+
+export async function getProfile(): Promise<Profile> {
+  const res = await callMyAccountApi("/profile", undefined, PROFILE_SCOPES)
+  if (!res.ok) {
+    const body = await readErrorBody(res)
+    throw new MyAccountApiError(`Failed to get profile: ${body.detail ?? res.statusText}`, res.status)
+  }
+  return res.json() as Promise<Profile>
+}
+
+export async function updateProfile(input: {
+  given_name?: string
+  family_name?: string
+  name?: string
+  nickname?: string
+  picture?: string
+}): Promise<Profile> {
+  const res = await callMyAccountApi(
+    "/profile",
+    { method: "PATCH", body: JSON.stringify(input) },
+    PROFILE_SCOPES,
+  )
+  if (!res.ok) {
+    const body = await readErrorBody(res)
+    throw new MyAccountApiError(`Failed to update profile: ${body.detail ?? res.statusText}`, res.status)
+  }
+  return res.json() as Promise<Profile>
+}
+
+// ── Consents ──────────────────────────────────────────────────────────────
+
+export interface ConsentDetails {
+  binding_message?: string
+  audience?: string
+  scope?: string[]
+  // Rich Authorization Requests (RFC 9396) — intentionally open beyond `type`.
+  authorization_details?: Array<{ type: string; [key: string]: unknown }>
+}
+
+export interface Consent {
+  id: string
+  client_id: string
+  requested_details: ConsentDetails
+  created_at: string
+  expires_at: string
+  // Only present when the consent was initiated via an MFA push challenge.
+  challenge?: string
+}
+
+export async function listConsents(): Promise<Consent[]> {
+  const res = await callMyAccountApi("/consents", undefined, CONSENTS_SCOPES)
+  if (!res.ok) {
+    const body = await readErrorBody(res)
+    throw new MyAccountApiError(`Failed to list consents: ${body.detail ?? res.statusText}`, res.status)
+  }
+  const data = (await res.json()) as { consents?: Consent[] }
+  return data.consents ?? []
 }

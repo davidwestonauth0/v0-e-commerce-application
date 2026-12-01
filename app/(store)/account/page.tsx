@@ -5,9 +5,13 @@ import {
   listAuthenticationMethods,
   listConnections,
   listConnectedAccounts,
+  getProfile,
+  listConsents,
   type AuthenticationMethod,
   type ConnectedAccountsConnection,
   type ConnectedAccount,
+  type Profile,
+  type Consent,
 } from "@/lib/auth0-myaccount"
 import {
   listOrdersForCurrentUser,
@@ -20,6 +24,8 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { SecuritySection } from "@/components/account/security-section"
 import { ConnectedAccountsSection } from "@/components/account/connected-accounts-section"
+import { ProfileSection } from "@/components/account/profile-section"
+import { ConsentsSection } from "@/components/account/consents-section"
 import { formatGBP } from "@/lib/format"
 
 const statusColors: Record<string, string> = {
@@ -122,6 +128,22 @@ export default async function AccountPage() {
     ])
   } catch (err) {
     connectedAccountsError = err instanceof Error ? err.message : "Unknown error"
+  }
+
+  let profile: Profile | null = null
+  let profileError: string | null = null
+  try {
+    profile = await getProfile()
+  } catch (err) {
+    profileError = err instanceof Error ? err.message : "Unknown error"
+  }
+
+  let consents: Consent[] = []
+  let consentsError: string | null = null
+  try {
+    consents = await listConsents()
+  } catch (err) {
+    consentsError = err instanceof Error ? err.message : "Unknown error"
   }
 
   return (
@@ -256,6 +278,8 @@ export default async function AccountPage() {
             )}
           </section>
 
+          <ProfileSection profile={profile} error={profileError} />
+
           <SecuritySection methods={authMethods} error={authMethodsError} />
 
           <ConnectedAccountsSection
@@ -263,6 +287,8 @@ export default async function AccountPage() {
             accounts={connectedAccounts}
             error={connectedAccountsError}
           />
+
+          <ConsentsSection consents={consents} error={consentsError} />
         </div>
       </div>
     </div>

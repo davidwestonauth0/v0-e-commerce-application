@@ -73,10 +73,9 @@ export const CA_SCOPES = [
 
 export const PROFILE_SCOPES = ["read:me:profile", "update:me:profile"].join(" ")
 
-// Consents is read-only — the My Account API has no delete/revoke-consent
-// endpoint (revoking a grant is still a Management API operation, out of
-// scope for this user-facing widget).
-export const CONSENTS_SCOPES = "read:me:consents"
+// create:me:consents is required by POST /consents/{id}/decide, not just
+// GET /consents — https://auth0.com/docs/api/myaccount/consents/decide-consent
+export const CONSENTS_SCOPES = ["read:me:consents", "create:me:consents"].join(" ")
 
 // The My Account API is registered against the tenant's canonical domain
 // (e.g. https://your-tenant.eu.auth0.com/me/) even when the app uses a custom
@@ -597,15 +596,47 @@ export interface Profile {
   updated_at?: string
   user_id?: string
   profile_policy?: ProfilePolicy
+  // "attributes" is a selectable value in ProfileFieldEnum (the `fields`
+  // query param) but isn't documented as a property of ProfileContent
+  // itself — a gap in Auth0's published spec. This is reportedly where
+  // user_metadata shows up. Shape unconfirmed until we see a real response;
+  // getProfile() below requests it explicitly and logs the raw body so we
+  // can see what actually comes back.
+  attributes?: Record<string, unknown>
 }
 
+// Every ProfileFieldEnum value, with "attributes" added to the normal
+// default set — fields is an inclusion list (include_fields defaults to
+// true), so omitting a field here would drop it, not just leave it unset.
+const PROFILE_FIELDS = [
+  "given_name",
+  "family_name",
+  "name",
+  "nickname",
+  "picture",
+  "email",
+  "email_verified",
+  "phone_number",
+  "phone_verified",
+  "username",
+  "attributes",
+  "created_at",
+  "updated_at",
+  "user_id",
+  "profile_policy",
+].join(",")
+
 export async function getProfile(): Promise<Profile> {
-  const res = await callMyAccountApi("/profile", undefined, PROFILE_SCOPES)
+  const path = `/profile?fields=${PROFILE_FIELDS}&include_fields=true`
+  console.log("[my-account] getProfile request:", { path, scope: PROFILE_SCOPES })
+  const res = await callMyAccountApi(path, undefined, PROFILE_SCOPES)
+  const rawBody = await res.clone().text()
+  console.log("[my-account] getProfile response:", { status: res.status, body: rawBody })
   if (!res.ok) {
     const body = await readErrorBody(res)
     throw new MyAccountApiError(`Failed to get profile: ${body.detail ?? res.statusText}`, res.status)
   }
-  return res.json() as Promise<Profile>
+  return JSON.parse(rawBody) as Profile
 }
 
 export async function updateProfile(input: {
@@ -655,4 +686,31 @@ export async function listConsents(): Promise<Consent[]> {
   }
   const data = (await res.json()) as { consents?: Consent[] }
   return data.consents ?? []
+}
+
+export type ConsentDecision = "approve" | "deny"
+
+export interface ConsentDecisionResult {
+  consent_id: string
+  status: "approved" | "denied"
+}
+
+// POST /consents/{id}/decide — https://auth0.com/docs/api/myaccount/consents/decide-consent
+// signature/kid (a signed consent payload) and challenge_response (Guardian
+// SDK push-notification JWT) are both optional and left unset for now — this
+// only covers the plain decision path.
+export async function decideConsent(
+  consentId: string,
+  decision: ConsentDecision,
+): Promise<ConsentDecisionResult> {
+  const res = await callMyAccountApi(
+    `/consents/${encodeURIComponent(consentId)}/decide`,
+    { method: "POST", body: JSON.stringify({ decision }) },
+    CONSENTS_SCOPES,
+  )
+  if (!res.ok) {
+    const body = await readErrorBody(res)
+    throw new MyAccountApiError(`Failed to decide consent: ${body.detail ?? res.statusText}`, res.status)
+  }
+  return res.json() as Promise<ConsentDecisionResult>
 }

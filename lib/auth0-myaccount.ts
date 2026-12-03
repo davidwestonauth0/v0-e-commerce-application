@@ -22,7 +22,7 @@ function decodeJwtClaims(token: string): Record<string, unknown> | null {
   const parts = token.split(".")
   if (parts.length !== 3) return null
   try {
-    const padded = parts[1] + "===".slice((parts[1].length + 3) % 4)
+    const padded = parts + "===".slice((parts.length + 3) % 4)
     const json = Buffer.from(
       padded.replace(/-/g, "+").replace(/_/g, "/"),
       "base64",
@@ -78,7 +78,7 @@ export const PROFILE_SCOPES = ["read:me:profile", "update:me:profile"].join(" ")
 export const CONSENTS_SCOPES = ["read:me:consents", "create:me:consents"].join(" ")
 
 // The My Account API is registered against the tenant's canonical domain
-// (e.g. https://your-tenant.eu.auth0.com/me/) even when the app uses a custom
+// (eg https://your-tenant.eu.auth0.com/me/) even when the app uses a custom
 // domain for sign-in. Honour an explicit override; otherwise fall back to the
 // issuer domain. Exported so proxy.ts can warm this audience's token cache
 // in middleware (see its own comment on why) — AUTH_METHODS_SCOPES/CA_SCOPES
@@ -178,7 +178,7 @@ async function callMyAccountApi(
   // "server responded with a challenge in the WWW-Authenticate HTTP Header"
   // — which is what reached the UI before this was factored out: the retry's
   // `return await send()` had no catch of its own, so a *second* failure
-  // (e.g. insufficient_scope, once the DPoP nonce itself was no longer the
+  // (eg insufficient_scope, once the DPoP nonce itself was no longer the
   // problem) skipped the wrapping logic entirely.
   async function handleChallenge(err: WWWAuthenticateChallengeError): Promise<never> {
     const claims = decodeJwtClaims(accessToken)
@@ -229,12 +229,40 @@ async function readErrorBody(res: Response): Promise<{
   type?: string
   title?: string
   detail?: string
+  validation_errors?: Array<{ pointer?: string; field?: string; detail?: string }>
 }> {
   try {
-    return (await res.clone().json()) as { type?: string; title?: string; detail?: string }
+    return (await res.clone().json()) as {
+      type?: string
+      title?: string
+      detail?: string
+      validation_errors?: Array<{ pointer?: string; field?: string; detail?: string }>
+    }
   } catch {
     return {}
   }
+}
+
+function formatErrorMessage(
+  body: Awaited<ReturnType<typeof readErrorBody>>,
+  fallback: string,
+): string {
+  const base = body.detail ?? body.title ?? fallback
+  if (Array.isArray(body.validation_errors) && body.validation_errors.length > 0) {
+    const details = body.validation_errors
+      .map((v) => `${v.pointer ?? v.field ?? "field"}: ${v.detail ?? "invalid"}`)
+      .join("; ")
+    return `${base} (${details})`
+  }
+  return base
+}
+
+function headersToRecord(headers: Headers): Record<string, string> {
+  const out: Record<string, string> = {}
+  headers.forEach((value, key) => {
+    out[key] = value
+  })
+  return out
 }
 
 export async function listAuthenticationMethods(): Promise<AuthenticationMethod[]> {
@@ -349,7 +377,7 @@ export async function enrollAuthenticationMethod(
   // Passkey (and possibly other) creation responses carry no `id` in the
   // body at all — per Auth0's My Account API spec, PasskeyCreationResponse
   // is just {auth_session, authn_params_public_key}. The pending method's id
-  // (e.g. "passkey|new") only comes back in the Location header. Without
+  // (eg "passkey|new") only comes back in the Location header. Without
   // this, completion has nothing to target /authentication-methods/{id}/verify
   // with, and falls back to re-POSTing the base endpoint — which Auth0
   // doesn't treat as completion; it just reissues a fresh challenge.
@@ -372,7 +400,7 @@ export interface VerifyResponse {
 }
 
 // Passkey completion goes through this same endpoint (type discriminated by
-// id, e.g. "passkey|new") — the base /authentication-methods endpoint has no
+// id, eg "passkey|new") — the base /authentication-methods endpoint has no
 // valid completion path; re-POSTing to it just starts a new enrollment
 // attempt instead of confirming this one. The route handler
 // (app/api/account/authentication-methods/[id]/verify/route.ts) strips
@@ -573,7 +601,7 @@ export interface ProfilePolicyEntry {
   reason?: string
 }
 
-// Keyed by RFC 6901 JSON Pointer, e.g. "/email" — per-field read/write
+// Keyed by RFC 6901 JSON Pointer, eg "/email" — per-field read/write
 // eligibility, since a social/enterprise-sourced field (source: "idp") is
 // often read-only even though the shape below makes it look editable.
 export type ProfilePolicy = Record<string, ProfilePolicyEntry>
@@ -597,11 +625,17 @@ export interface Profile {
   user_id?: string
   profile_policy?: ProfilePolicy
   // "attributes" is a selectable value in ProfileFieldEnum (the `fields`
-  // query param) but isn't documented as a property of ProfileContent
-  // itself — a gap in Auth0's published spec. This is reportedly where
-  // user_metadata shows up. Shape unconfirmed until we see a real response;
-  // getProfile() below requests it explicitly and logs the raw body so we
-  // can see what actually comes back.
+  // query param) and maps to user_metadata under the "Standard profile +
+  // custom attributes" My Account API configuration.
+  attributes?: Record<string, unknown>
+}
+
+export interface UpdateProfileInput {
+  given_name?: string
+  family_name?: string
+  name?: string
+  nickname?: string
+  picture?: string
   attributes?: Record<string, unknown>
 }
 
@@ -626,36 +660,124 @@ const PROFILE_FIELDS = [
   "profile_policy",
 ].join(",")
 
+// GET /profile — https://auth0.com/docs/api/myaccount/profile/get-profile
 export async function getProfile(): Promise<Profile> {
   const path = `/profile?fields=${PROFILE_FIELDS}&include_fields=true`
-  console.log("[my-account] getProfile request:", { path, scope: PROFILE_SCOPES })
+  const fullUrl = `${getBaseUrl()}${path}`
+
+  console.log(
+    "[my-account] getProfile FULL REQUEST:",
+    JSON.stringify(
+      {
+        method: "GET",
+        url: fullUrl,
+        audience: getAudience(),
+        scope: PROFILE_SCOPES,
+        headers: {
+          Accept: "application/json",
+          Authorization: "DPoP <redacted>",
+        },
+        body: null,
+      },
+      null,
+      2,
+    ),
+  )
+
   const res = await callMyAccountApi(path, undefined, PROFILE_SCOPES)
   const rawBody = await res.clone().text()
-  console.log("[my-account] getProfile response:", { status: res.status, body: rawBody })
+  let parsedBody: unknown = rawBody
+  try {
+    parsedBody = rawBody ? JSON.parse(rawBody) : null
+  } catch {
+    parsedBody = rawBody
+  }
+
+  console.log(
+    "[my-account] getProfile FULL RESPONSE:",
+    JSON.stringify(
+      {
+        status: res.status,
+        statusText: res.statusText,
+        headers: headersToRecord(res.headers),
+        body: parsedBody,
+      },
+      null,
+      2,
+    ),
+  )
+
   if (!res.ok) {
     const body = await readErrorBody(res)
-    throw new MyAccountApiError(`Failed to get profile: ${body.detail ?? res.statusText}`, res.status)
+    throw new MyAccountApiError(
+      `Failed to get profile: ${formatErrorMessage(body, res.statusText)}`,
+      res.status,
+    )
   }
   return JSON.parse(rawBody) as Profile
 }
 
-export async function updateProfile(input: {
-  given_name?: string
-  family_name?: string
-  name?: string
-  nickname?: string
-  picture?: string
-}): Promise<Profile> {
+// PATCH /profile — https://auth0.com/docs/api/myaccount/profile/patch-profile
+export async function updateProfile(input: UpdateProfileInput): Promise<Profile> {
+  const path = "/profile"
+  const fullUrl = `${getBaseUrl()}${path}`
+  const serializedBody = JSON.stringify(input)
+
+  console.log(
+    "[my-account] updateProfile FULL REQUEST:",
+    JSON.stringify(
+      {
+        method: "PATCH",
+        url: fullUrl,
+        audience: getAudience(),
+        scope: PROFILE_SCOPES,
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          Authorization: "DPoP <redacted>",
+        },
+        body: input,
+      },
+      null,
+      2,
+    ),
+  )
+
   const res = await callMyAccountApi(
-    "/profile",
-    { method: "PATCH", body: JSON.stringify(input) },
+    path,
+    { method: "PATCH", body: serializedBody },
     PROFILE_SCOPES,
   )
+  const rawBody = await res.clone().text()
+  let parsedBody: unknown = rawBody
+  try {
+    parsedBody = rawBody ? JSON.parse(rawBody) : null
+  } catch {
+    parsedBody = rawBody
+  }
+
+  console.log(
+    "[my-account] updateProfile FULL RESPONSE:",
+    JSON.stringify(
+      {
+        status: res.status,
+        statusText: res.statusText,
+        headers: headersToRecord(res.headers),
+        body: parsedBody,
+      },
+      null,
+      2,
+    ),
+  )
+
   if (!res.ok) {
     const body = await readErrorBody(res)
-    throw new MyAccountApiError(`Failed to update profile: ${body.detail ?? res.statusText}`, res.status)
+    throw new MyAccountApiError(
+      `Failed to update profile: ${formatErrorMessage(body, res.statusText)}`,
+      res.status,
+    )
   }
-  return res.json() as Promise<Profile>
+  return JSON.parse(rawBody) as Profile
 }
 
 // ── Consents ──────────────────────────────────────────────────────────────
@@ -688,6 +810,20 @@ export async function listConsents(): Promise<Consent[]> {
   return data.consents ?? []
 }
 
+// GET /consents/{id} — https://auth0.com/docs/api/myaccount/consents/get-consent
+export async function getConsent(consentId: string): Promise<Consent> {
+  const path = `/consents/${encodeURIComponent(consentId)}`
+  const res = await callMyAccountApi(path, undefined, CONSENTS_SCOPES)
+  if (!res.ok) {
+    const body = await readErrorBody(res)
+    throw new MyAccountApiError(
+      `Failed to get consent: ${formatErrorMessage(body, res.statusText)}`,
+      res.status,
+    )
+  }
+  return (await res.json()) as Consent
+}
+
 export type ConsentDecision = "approve" | "deny"
 
 export interface ConsentDecisionResult {
@@ -710,7 +846,24 @@ export async function decideConsent(
   )
   if (!res.ok) {
     const body = await readErrorBody(res)
-    throw new MyAccountApiError(`Failed to decide consent: ${body.detail ?? res.statusText}`, res.status)
+    throw new MyAccountApiError(
+      `Failed to decide consent: ${formatErrorMessage(body, res.statusText)}`,
+      res.status,
+    )
   }
-  return res.json() as Promise<ConsentDecisionResult>
+  const rawBody = await res.text()
+  if (!rawBody) {
+    return {
+      consent_id: consentId,
+      status: decision === "approve" ? "approved" : "denied",
+    }
+  }
+  try {
+    return JSON.parse(rawBody) as ConsentDecisionResult
+  } catch {
+    return {
+      consent_id: consentId,
+      status: decision === "approve" ? "approved" : "denied",
+    }
+  }
 }

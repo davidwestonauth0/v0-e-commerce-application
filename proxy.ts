@@ -1,6 +1,12 @@
 import { type NextRequest } from "next/server"
 import { auth0, ORDERS_AUDIENCE } from "@/lib/auth0"
-import { getAudience as getMyAccountAudience, AUTH_METHODS_SCOPES, CA_SCOPES } from "@/lib/auth0-myaccount"
+import {
+  getAudience as getMyAccountAudience,
+  AUTH_METHODS_SCOPES,
+  CA_SCOPES,
+  PROFILE_SCOPES,
+  CONSENTS_SCOPES,
+} from "@/lib/auth0-myaccount"
 
 export async function proxy(request: NextRequest) {
   // If Auth0 is not configured, just continue without authentication
@@ -29,10 +35,11 @@ export async function proxy(request: NextRequest) {
   // always hit an already-fresh cache entry per (audience, scope) and never
   // need to refresh (and silently fail to persist) themselves.
   //
-  // Three separate calls, not one merged one: the SDK caches access tokens
-  // per exact (audience, scope) pair, and the page's three call sites
+  // Separate calls, not one merged one: the SDK caches access tokens
+  // per exact (audience, scope) pair, and the page's call sites
   // (orders-client, listAuthenticationMethods, listConnections/
-  // listConnectedAccounts) each request a different one of these.
+  // listConnectedAccounts, getProfile, listConsents) each request a
+  // different one of these.
   //
   // Scoped to the (store) account section only — the one place this
   // matters today — rather than every request, to avoid extra Auth0 round
@@ -43,6 +50,8 @@ export async function proxy(request: NextRequest) {
       auth0.getAccessToken(request, response, { audience: ORDERS_AUDIENCE || undefined }),
       auth0.getAccessToken(request, response, { audience: myAccountAudience, scope: AUTH_METHODS_SCOPES }),
       auth0.getAccessToken(request, response, { audience: myAccountAudience, scope: CA_SCOPES }),
+      auth0.getAccessToken(request, response, { audience: myAccountAudience, scope: PROFILE_SCOPES }),
+      auth0.getAccessToken(request, response, { audience: myAccountAudience, scope: CONSENTS_SCOPES }),
     ])
     // Best-effort warm-up — allSettled so one failing audience (no session,
     // token revoked, My Account API not activated, ...) doesn't stop the

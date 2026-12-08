@@ -115,6 +115,7 @@ export function KioskApp() {
         device_code: string
         user_code: string
         verification_uri_complete: string
+        qr_uri: string
         interval: number
         expires_in: number
       }
@@ -123,7 +124,9 @@ export function KioskApp() {
       setScreen({
         name: "awaiting-scan",
         mode,
-        verificationUriComplete: data.verification_uri_complete,
+        // Storefront Smart Link, not Auth0's verification_uri_complete
+        // directly — see lib/kiosk-device-flow.ts's qr_uri comment for why.
+        verificationUriComplete: data.qr_uri,
         userCode: data.user_code,
         deviceCode: data.device_code,
         intervalMs,

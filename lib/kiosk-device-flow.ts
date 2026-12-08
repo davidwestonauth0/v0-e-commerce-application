@@ -23,6 +23,16 @@ export interface DeviceFlowStart {
   verification_uri_complete: string
   expires_in: number
   interval: number
+  // Storefront "Smart Link" — https://{APP_BASE_URL}/kiosk/activate?user_code=...
+  // — shown in the kiosk's QR code instead of verification_uri_complete
+  // directly, so scanning it with the phone's DEFAULT camera (not just this
+  // app's in-app scanner) auto-opens the Maison Android app via its
+  // registered App Link (see app/kiosk/activate/route.ts for the browser
+  // fallback when the app isn't installed, and public/.well-known/
+  // assetlinks.json for the Android-side verification). Falls back to
+  // verification_uri_complete itself if APP_BASE_URL isn't configured,
+  // rather than producing a broken link.
+  qr_uri: string
 }
 
 export async function startDeviceFlow(): Promise<DeviceFlowStart> {
@@ -52,7 +62,12 @@ export async function startDeviceFlow(): Promise<DeviceFlowStart> {
     )
   }
 
-  return res.json() as Promise<DeviceFlowStart>
+  const flow = (await res.json()) as Omit<DeviceFlowStart, "qr_uri">
+  const appBaseUrl = process.env.APP_BASE_URL
+  const qrUri = appBaseUrl
+    ? `${appBaseUrl.replace(/\/$/, "")}/kiosk/activate?user_code=${encodeURIComponent(flow.user_code)}`
+    : flow.verification_uri_complete
+  return { ...flow, qr_uri: qrUri }
 }
 
 export type DeviceFlowPollResult =

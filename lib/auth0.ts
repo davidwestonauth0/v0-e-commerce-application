@@ -1,6 +1,7 @@
 import { Auth0Client } from "@auth0/nextjs-auth0/server"
 import { NextResponse } from "next/server"
 import { authSessionStore } from "@/lib/auth0-session-store"
+import { poppyConfig } from "@/lib/poppy-config"
 
 export function getDomain(): string {
   const issuerUrl = process.env.AUTH0_ISSUER_BASE_URL || process.env.AUTH0_DOMAIN || ''
@@ -87,6 +88,13 @@ export const auth0 = isAuth0Configured
         audience: ORDERS_AUDIENCE || undefined,
         scope: "openid profile email offline_access orders:read orders:write",
       },
+      // Personal Agent Protocol (Poppy) — serves /.well-known/poppy.json and
+      // /.well-known/oauth-protected-resource itself (see
+      // app/.well-known/oauth-protected-resource/mcp/route.ts for where the
+      // MCP resource's own RFC 9728 metadata moved to, to avoid colliding
+      // with this), accepts Auth0's browser-join handoff at the login route,
+      // and tells agent logins apart from people via auth0.poppy.getContext().
+      poppy: { config: poppyConfig },
       async onCallback(error, ctx) {
         const base = ctx.appBaseUrl || appBaseUrl
         if (error) {

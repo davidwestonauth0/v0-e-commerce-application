@@ -74,7 +74,13 @@ export const config = {
      * - api/kiosk (device-flow endpoints — kiosk has no session yet by design)
      * - kiosk (the kiosk screen itself — no login gate; see app/kiosk/page.tsx)
      * - auth (handled by app/auth/[auth0]/route.ts in Node.js runtime)
+     *
+     * .well-known is NOT excluded: the Poppy SDK option (lib/auth0.ts) needs
+     * the middleware to see /.well-known/poppy.json and
+     * /.well-known/oauth-protected-resource so it can serve them itself.
+     * Everything else under .well-known (e.g. assetlinks.json) still falls
+     * through the SDK's middleware unauthenticated, same as before.
      */
-    "/((?!_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt|api/mcp|api/products|api/orders|api/agent|api/kiosk|kiosk|\\.well-known|auth).*)"
+    "/((?!_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt|api/mcp|api/products|api/orders|api/agent|api/kiosk|kiosk|auth).*)"
   ]
 }

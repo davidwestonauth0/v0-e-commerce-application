@@ -42,7 +42,12 @@ const authHandler = withMcpAuth(
     // false — signup tools must be reachable without a token; tools that
     // require specific scopes still protect themselves via requireScopes().
     required: false,
-    resourceMetadataPath: "/.well-known/oauth-protected-resource",
+    // Sub-resource path, not the RFC 9728 default — the default is now
+    // served by the Poppy SDK option on lib/auth0.ts's Auth0Client
+    // (poppy.config), which owns /.well-known/oauth-protected-resource
+    // itself and isn't configurable to a different path. See
+    // app/.well-known/oauth-protected-resource/mcp/route.ts.
+    resourceMetadataPath: "/.well-known/oauth-protected-resource/mcp",
   },
 )
 

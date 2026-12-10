@@ -13,7 +13,7 @@ INSERT INTO products (name, description, category, subcategory, price, compare_a
 -- Women's Bottoms
 ('High-Waisted Jeans', 'Classic high-waisted straight leg jeans in premium denim.', 'Women', 'Bottoms', 79.99, 99.99, 'WOM-BOT-001', 100, ARRAY['https://images.unsplash.com/photo-1541099649105-f69ad21f3246?w=800'], ARRAY['24', '25', '26', '27', '28', '29', '30', '31', '32'], ARRAY['Indigo', 'Light Wash', 'Black'], ARRAY['denim', 'jeans', 'classic']),
 
-('Pleated Midi Skirt', 'Elegant pleated midi skirt that moves beautifully. Perfect for any occasion.', 'Women', 'Bottoms', 69.99, NULL, 'WOM-BOT-002', 60, ARRAY['https://images.unsplash.com/photo-1583496661160-fb5886a0uj07?w=800'], ARRAY['XS', 'S', 'M', 'L', 'XL'], ARRAY['Black', 'Navy', 'Burgundy', 'Forest Green'], ARRAY['elegant', 'office', 'midi']),
+('Pleated Midi Skirt', 'Elegant pleated midi skirt that moves beautifully. Perfect for any occasion.', 'Women', 'Bottoms', 69.99, NULL, 'WOM-BOT-002', 60, ARRAY['https://images.unsplash.com/photo-1593129747951-db31f82963da?w=800'], ARRAY['XS', 'S', 'M', 'L', 'XL'], ARRAY['Black', 'Navy', 'Burgundy', 'Forest Green'], ARRAY['elegant', 'office', 'midi']),
 
 ('Linen Trousers', 'Relaxed-fit linen trousers perfect for warm weather. Features an elastic waist.', 'Women', 'Bottoms', 89.99, NULL, 'WOM-BOT-003', 55, ARRAY['https://images.unsplash.com/photo-1594938298603-c8148c4dae35?w=800'], ARRAY['XS', 'S', 'M', 'L', 'XL'], ARRAY['White', 'Beige', 'Olive'], ARRAY['linen', 'summer', 'relaxed']),
 

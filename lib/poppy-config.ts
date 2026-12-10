@@ -1,0 +1,35 @@
+import type { PoppyConfig } from "@auth0/nextjs-auth0/types"
+import { AUTH0_DOMAIN, MCP_AUDIENCE, MCP_SUPPORTED_SCOPES } from "@/lib/mcp/config"
+
+// The SDK only reads organization.domain and auth.issuer (see PoppyConfig's
+// own doc comment) — everything else here is best-effort, for `auth0 poppy
+// doctor` to check against the live tenant, not for the SDK itself.
+//
+// organization.domain is the storefront's OWN host (where this app serves
+// /.well-known/poppy.json), not the Auth0 custom domain in AUTH0_DOMAIN —
+// those are two different hosts for this app (see lib/auth0.ts's
+// getCanonicalDomain() comment). Falls back to the known production
+// storefront host used elsewhere for Smart Links (lib/kiosk-device-flow.ts,
+// public/.well-known/assetlinks.json) when APP_BASE_URL isn't set.
+function getStorefrontHost(): string {
+  const appBaseUrl = process.env.APP_BASE_URL
+  if (appBaseUrl) {
+    try {
+      return new URL(appBaseUrl).host
+    } catch {
+      // fall through to the hardcoded default below
+    }
+  }
+  return "maison.westondemos.co.uk"
+}
+
+export const poppyConfig: PoppyConfig = {
+  organization: { domain: getStorefrontHost() },
+  auth: { issuer: `https://${AUTH0_DOMAIN}/` },
+  apis: [
+    {
+      audience: MCP_AUDIENCE,
+      scopes: [...MCP_SUPPORTED_SCOPES, "orders:write"],
+    },
+  ],
+}

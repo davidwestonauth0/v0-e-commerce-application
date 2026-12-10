@@ -92,9 +92,12 @@ export default function MCPDocsPage() {
             <ul className="text-sm space-y-1">
               <li>
                 <code className="bg-muted px-2 py-1 rounded">
-                  GET /.well-known/oauth-protected-resource
+                  GET /.well-known/oauth-protected-resource/mcp
                 </code>{" "}
-                <span className="text-muted-foreground">— RFC 9728 metadata</span>
+                <span className="text-muted-foreground">
+                  — RFC 9728 metadata for the MCP resource (the un-suffixed path is now served by
+                  Auth0&apos;s Personal Agent Protocol support instead)
+                </span>
               </li>
               <li>
                 <code className="bg-muted px-2 py-1 rounded">

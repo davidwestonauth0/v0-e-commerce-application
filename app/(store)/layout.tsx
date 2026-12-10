@@ -11,6 +11,7 @@ import { GuestSessionDebug } from "@/components/store/guest-session-debug"
 import { AuthenticatedSessionDebug } from "@/components/store/authenticated-session-debug"
 import { ProviderToggleDebug } from "@/components/store/provider-toggle-debug"
 import { ConnectionConfigDebug } from "@/components/store/connection-config-debug"
+import { PoppyContextDebug } from "@/components/store/poppy-context-debug"
 import { ImpersonationBanner } from "@/components/admin/impersonation-banner"
 import { LOCALE_COOKIE, isSupportedLocale, resolveLocaleFromAcceptLanguage } from "@/lib/i18n"
 
@@ -38,6 +39,7 @@ export default async function StoreLayout({
       <AuthenticatedSessionDebug isAuthenticated={Boolean(user)} />
       <ProviderToggleDebug />
       <ConnectionConfigDebug />
+      <PoppyContextDebug />
       <div className="flex min-h-screen flex-col">
         {actingAs && (
           <ImpersonationBanner

@@ -24,7 +24,8 @@ function getStorefrontHost(): string {
 }
 
 export const poppyConfig: PoppyConfig = {
-  organization: { domain: getStorefrontHost() },
+  protocol_version: "1.0",
+  organization: { name: "Maison", domain: getStorefrontHost() },
   auth: { issuer: `https://${AUTH0_DOMAIN}/` },
   apis: [
     {
@@ -32,4 +33,8 @@ export const poppyConfig: PoppyConfig = {
       scopes: [...MCP_SUPPORTED_SCOPES, "orders:write"],
     },
   ],
+    web: {
+    browser_session_endpoint: "https://login.maison.westondemos.co.uk/poppy/F16Xf3jaHCNO3s0DM88KvknXlz58A4FC/browser-session",
+    unscoped: true
+  }
 }

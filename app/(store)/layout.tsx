@@ -1,5 +1,5 @@
 import { cookies, headers } from "next/headers"
-import { getUserWithClaims } from "@/lib/auth0"
+import { auth0, getUserWithClaims } from "@/lib/auth0"
 import { userHasImpersonationRole } from "@/lib/admin/impersonation"
 import { Header } from "@/components/store/header"
 import { Footer } from "@/components/store/footer"
@@ -21,10 +21,16 @@ export default async function StoreLayout({
   children: React.ReactNode
 }) {
   const user = await getUserWithClaims()
+  const poppy = auth0 ? await auth0.poppy.getContext() : null
+  const isPoppyAgent = poppy?.kind === "agent"
   const isImpersonationAdmin = userHasImpersonationRole(user)
+
   // Set by custom-token-exchange-impersonation.js's setActor() call — present
   // only on a delegated Session Delegation session, never on a normal login.
-  const actingAs = user?.act as { sub?: string; email?: string } | undefined
+  // Exclude Poppy agent sessions, which also carry an `act` claim.
+  const actingAs = !isPoppyAgent
+    ? (user?.act as { sub?: string; email?: string } | undefined)
+    : undefined
 
   const cookieLocale = (await cookies()).get(LOCALE_COOKIE)?.value
   const initialLocale = isSupportedLocale(cookieLocale)

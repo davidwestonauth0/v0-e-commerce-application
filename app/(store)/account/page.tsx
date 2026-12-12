@@ -60,8 +60,28 @@ export default async function AccountPage() {
   } catch {
     // Auth0 error
   }
-  
+
+  const poppy = await auth0.poppy.getContext()
+  const isPoppyAgent = poppy.kind === "agent"
+  const isPoppySignedIn = isPoppyAgent && poppy.state === "signed_in"
+
   if (!session?.user) {
+    // Never redirect an anonymous Poppy guest agent to /auth/login
+    if (isPoppyAgent) {
+      return (
+        <div className="container mx-auto px-4 py-8">
+          <div className="max-w-4xl mx-auto text-center">
+            <h1 className="text-3xl font-semibold mb-4">Sign-in Required</h1>
+            <p className="text-muted-foreground mb-4">
+              This agent is browsing as a guest. Complete a Poppy browser sign-in to access account details.
+            </p>
+            <Button asChild>
+              <Link href="/shop">Continue Shopping</Link>
+            </Button>
+          </div>
+        </div>
+      )
+    }
     redirect("/auth/login?returnTo=/account")
   }
 
@@ -74,33 +94,17 @@ export default async function AccountPage() {
   // Set by custom-token-exchange-impersonation.js's setActor() call — present
   // only on a delegated Session Delegation session, never on a normal login
   // (same detection used in app/(store)/layout.tsx for the impersonation banner).
-  const actingAs = userWithClaims?.act as { sub?: string; email?: string } | undefined
+  const actingAs = !isPoppyAgent
+    ? (userWithClaims?.act as { sub?: string; email?: string } | undefined)
+    : undefined
 
-  // Sensitive-scope step-up: the whole account page requires update:address —
-  // its presence in the session's already-granted token is the proof MFA was
-  // completed (see auth0-actions/post-login-stepup-address.js). This reads
-  // the cached scope directly rather than calling auth0.getAccessToken(),
-  // which — if the scope isn't already cached — falls back to a silent
-  // refresh_token grant. Refresh grants don't go through /authorize, so they
-  // bypass the step-up Action entirely: once a user has consented to
-  // update:address even once, a refresh-token check would silently keep
-  // handing it back forever, with no way to force MFA again short of
-  // revoking the grant at Auth0. Redirecting through buildAddressStepUpUrl
-  // whenever the scope isn't already cached ensures the check only ever
-  // succeeds via a real interactive /authorize transaction.
-  //
-  // Skipped entirely for a delegated/impersonated session: Auth0 rejects any
-  // interactive prompt on one outright ("Prompts are not allowed for an
-  // impersonated session"), so redirecting here would just loop into that
-  // error rather than ever completing step-up. The address form renders
-  // read-only instead (see addressStepUpBlocked below) — /api/account/address
-  // independently re-checks this same scope server-side and will reject the
-  // save regardless, so this is a UX guard, not the security boundary.
+  // Skip interactive step-up redirect during delegated support sessions AND
+  // signed-in Poppy agent sessions (Auth0 rejects interactive prompts on both).
   const hasStepUpScope = await sessionHasScope("update:address", ORDERS_AUDIENCE || undefined)
-  if (!hasStepUpScope && !actingAs) {
+  if (!hasStepUpScope && !actingAs && !isPoppyAgent) {
     redirect(buildAddressStepUpUrl("/account"))
   }
-  const addressStepUpBlocked = !hasStepUpScope && Boolean(actingAs)
+  const addressStepUpBlocked = !hasStepUpScope && (Boolean(actingAs) || isPoppyAgent)
 
   let orders: OrderWithItems[] = []
   let ordersError: string | null = null
@@ -112,22 +116,33 @@ export default async function AccountPage() {
 
   let authMethods: AuthenticationMethod[] = []
   let authMethodsError: string | null = null
-  try {
-    authMethods = await listAuthenticationMethods()
-  } catch (err) {
-    authMethodsError = err instanceof Error ? err.message : "Unknown error"
-  }
-
   let connections: ConnectedAccountsConnection[] = []
   let connectedAccounts: ConnectedAccount[] = []
   let connectedAccountsError: string | null = null
-  try {
-    ;[connections, connectedAccounts] = await Promise.all([
-      listConnections(),
-      listConnectedAccounts(),
-    ])
-  } catch (err) {
-    connectedAccountsError = err instanceof Error ? err.message : "Unknown error"
+  let consents: Consent[] = []
+  let consentsError: string | null = null
+
+  if (!isPoppyAgent) {
+    try {
+      authMethods = await listAuthenticationMethods()
+    } catch (err) {
+      authMethodsError = err instanceof Error ? err.message : "Unknown error"
+    }
+
+    try {
+      ;[connections, connectedAccounts] = await Promise.all([
+        listConnections(),
+        listConnectedAccounts(),
+      ])
+    } catch (err) {
+      connectedAccountsError = err instanceof Error ? err.message : "Unknown error"
+    }
+
+    try {
+      consents = await listConsents()
+    } catch (err) {
+      consentsError = err instanceof Error ? err.message : "Unknown error"
+    }
   }
 
   let profile: Profile | null = null
@@ -138,38 +153,34 @@ export default async function AccountPage() {
     profileError = err instanceof Error ? err.message : "Unknown error"
   }
 
-  let consents: Consent[] = []
-  let consentsError: string | null = null
-  try {
-    consents = await listConsents()
-  } catch (err) {
-    consentsError = err instanceof Error ? err.message : "Unknown error"
-  }
-
   return (
     <div className="container mx-auto px-4 py-8">
       <div className="max-w-4xl mx-auto">
         <div className="flex items-center justify-between mb-8">
           <div>
-            <h1 className="text-3xl font-semibold">My Account</h1>
+            <div className="flex items-center gap-3">
+              <h1 className="text-3xl font-semibold">My Account</h1>
+              {isPoppySignedIn && (
+                <Badge variant="outline">Poppy Agent Signed In</Badge>
+              )}
+            </div>
             <p className="text-muted-foreground mt-1">
               Welcome back, {session.user.name || session.user.email}
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {/* Links straight to the tenant's Universal Portal profile page
-                rather than through /auth/login's prompt_profile=manage flow —
-                the portal handles its own auth (redirecting to login first if
-                the shopper doesn't already have a session there). Plain <a>,
-                not Next.js <Link>, since this is cross-origin. */}
-            <Button asChild variant="outline">
-              <a href="https://login.maison.westondemos.co.uk/portals/my-portal/pages/profile">
-                Manage my account
-              </a>
-            </Button>
-            <Button asChild variant="outline">
-              <a href="/auth/logout">Sign Out</a>
-            </Button>
+            {!isPoppyAgent && (
+              <>
+                <Button asChild variant="outline">
+                  <a href="https://login.maison.westondemos.co.uk/portals/my-portal/pages/profile">
+                    Manage my account
+                  </a>
+                </Button>
+                <Button asChild variant="outline">
+                  <a href="/auth/logout">Sign Out</a>
+                </Button>
+              </>
+            )}
           </div>
         </div>
 
@@ -189,10 +200,7 @@ export default async function AccountPage() {
                 <p className="mt-2 text-xs text-muted-foreground font-mono break-words">
                   {ordersError}
                 </p>
-                {/* Detected Bearer session — surface a recovery action that
-                    triggers a full-page redirect through the Auth0 logout
-                    flow, so the next sign-in mints a DPoP-bound token. */}
-                {/got: Bearer/i.test(ordersError) && (
+                {/got: Bearer/i.test(ordersError) && !isPoppyAgent && (
                   <div className="mt-4">
                     <Button asChild variant="outline" size="sm">
                       <a href="/auth/logout">Re-authenticate to enable DPoP</a>
@@ -242,7 +250,7 @@ export default async function AccountPage() {
                         <span className="font-semibold">{formatGBP(order.total)}</span>
                       </div>
                     </div>
-                    
+
                     <div className="space-y-2">
                       {order.order_items.map((item) => (
                         <div
@@ -269,8 +277,9 @@ export default async function AccountPage() {
             {addressStepUpBlocked ? (
               <div className="bg-card border border-border rounded-lg p-6">
                 <p className="text-sm text-muted-foreground">
-                  Address changes require a fresh sign-in and can&apos;t be made from a
-                  delegated support session. Sign in directly as this user to update it.
+                  {isPoppyAgent
+                    ? "Delivery address changes require a direct shopper sign-in with MFA and cannot be performed by an agent."
+                    : "Address changes require a fresh sign-in and can't be made from a delegated support session. Sign in directly as this user to update it."}
                 </p>
               </div>
             ) : (
@@ -280,15 +289,19 @@ export default async function AccountPage() {
 
           <ProfileSection profile={profile} error={profileError} />
 
-          <SecuritySection methods={authMethods} error={authMethodsError} />
+          {!isPoppyAgent && (
+            <>
+              <SecuritySection methods={authMethods} error={authMethodsError} />
 
-          <ConnectedAccountsSection
-            connections={connections}
-            accounts={connectedAccounts}
-            error={connectedAccountsError}
-          />
+              <ConnectedAccountsSection
+                connections={connections}
+                accounts={connectedAccounts}
+                error={connectedAccountsError}
+              />
 
-          <ConsentsSection consents={consents} error={consentsError} />
+              <ConsentsSection consents={consents} error={consentsError} />
+            </>
+          )}
         </div>
       </div>
     </div>

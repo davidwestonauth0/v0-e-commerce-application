@@ -70,6 +70,7 @@ export const config = {
      * - _next/image (image optimization files)
      * - favicon.ico, sitemap.xml, robots.txt (metadata files)
      * - api/mcp (MCP server has its own auth)
+     * - api/ucp (UCP server has its own Bearer JWT auth)
      * - api/products, api/orders (public API)
      * - api/kiosk (device-flow endpoints — kiosk has no session yet by design)
      * - kiosk (the kiosk screen itself — no login gate; see app/kiosk/page.tsx)
@@ -81,6 +82,6 @@ export const config = {
      * Everything else under .well-known (e.g. assetlinks.json) still falls
      * through the SDK's middleware unauthenticated, same as before.
      */
-    "/((?!_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt|api/mcp|api/products|api/orders|api/agent|api/kiosk|kiosk|auth).*)"
-  ]
+    "/((?!_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt|api/mcp|api/ucp|api/products|api/orders|api/agent|api/kiosk|kiosk|auth).*)",
+  ],
 }

@@ -29,9 +29,7 @@ export const poppyConfig: PoppyConfig = {
   auth: {
     issuer: `https://${AUTH0_DOMAIN}/`,
     scopes: {
-      "poppy:browser-sign-in": {
-        description: "Sign in to Maison in the browser on the shopper's behalf",
-      },
+      "poppy:browser-sign-in": "Sign in to Maison in the browser on the shopper's behalf",
     },
   },
   apis: [],

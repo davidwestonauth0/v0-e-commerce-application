@@ -10,12 +10,26 @@ import { AUTH0_DOMAIN, MCP_AUDIENCE, MCP_SUPPORTED_SCOPES } from "@/lib/mcp/conf
 // those are two different hosts for this app (see lib/auth0.ts's
 // getCanonicalDomain() comment). Falls back to the known production
 // storefront host used elsewhere for Smart Links (lib/kiosk-device-flow.ts,
-// public/.well-known/assetlinks.json) when APP_BASE_URL isn't set.
+// public/.well-known/assetlinks.json) when APP_BASE_URL isn't set or points
+// to localhost during a local `next build` (NODE_ENV=production).
+function isLocalHostname(hostname: string): boolean {
+  return (
+    hostname === "localhost" ||
+    hostname === "127.0.0.1" ||
+    hostname === "::1" ||
+    hostname === "[::1]" ||
+    hostname.endsWith(".local")
+  )
+}
+
 function getStorefrontHost(): string {
   const appBaseUrl = process.env.APP_BASE_URL
   if (appBaseUrl) {
     try {
-      return new URL(appBaseUrl).host
+      const parsed = new URL(appBaseUrl)
+      if (process.env.NODE_ENV !== "production" || !isLocalHostname(parsed.hostname)) {
+        return parsed.host
+      }
     } catch {
       // fall through to the hardcoded default below
     }

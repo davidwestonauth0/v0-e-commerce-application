@@ -13,6 +13,7 @@ interface Product {
   id: string
   name: string
   price: number
+  sku?: string
 }
 
 interface TokenSession {
@@ -191,6 +192,7 @@ export function UcpDemoClient({
               {
                 product_id: product.id,
                 product_name: product.name,
+                product_sku: product.sku ?? product.id,
                 unit_price: Number(product.price),
                 quantity: 1,
               },

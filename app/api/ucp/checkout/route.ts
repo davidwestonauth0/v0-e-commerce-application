@@ -42,6 +42,12 @@ export async function POST(request: Request) {
     )
   }
 
+  // Guarantee `product_sku` is always populated for Postgres NOT NULL constraint
+  const normalizedItems: GuestOrderItem[] = body.items.map((item) => ({
+    ...item,
+    product_sku: item.product_sku || item.product_id,
+  }))
+
   // M2M guest checkout path (client_credentials grant)
   if (verified.access.isGuestM2M) {
     if (!body.email) {
@@ -53,7 +59,7 @@ export async function POST(request: Request) {
     try {
       const order = await createGuestOrder({
         email: body.email,
-        items: body.items,
+        items: normalizedItems,
         shipping_address: body.shipping_address,
         delivery_method: body.delivery_method,
         collection_date: body.collection_date,
@@ -70,7 +76,7 @@ export async function POST(request: Request) {
   // Linked shopper checkout path (OBO Token Exchange -> /api/orders with DPoP)
   try {
     const order = await ucpCreateOrder(verified.access.rawToken, {
-      items: body.items,
+      items: normalizedItems,
       shipping_address: body.shipping_address,
     })
     return NextResponse.json({ data: order, mode: "shopper" }, { status: 201, headers: ucpCorsHeaders })

@@ -40,9 +40,10 @@ export const poppyConfig: PoppyConfig = {
       "poppy:browser-sign-in": "Use the Maison website on your behalf, with the permissions you approve.",
     },
     scope_hints: {
-      "orders:read": { changes: "none", personal_data: true },
-      "orders:write": { changes: "irreversible", personal_data: true },
-    },
+          "orders:read": { changes: "none", personal_data: true },
+          "orders:write": { changes: "irreversible", personal_data: true },
+          "poppy:browser-sign-in": { changes: "reversible", personal_data: true },
+        },
   },
   // Optional: only add an entry here if you serve a live OpenAPI JSON doc,
   // e.g. { type: "openapi", url: "https://maison.westondemos.co.uk/openapi.json", description: "Maison Orders API" }

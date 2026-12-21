@@ -397,7 +397,8 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
                 {otpStep === "sent" || otpStep === "verifying" ? (
                   <div className="flex flex-col gap-3">
                     <p className="text-sm text-muted-foreground">
-                      Enter the code we sent to <span className="font-medium text-foreground">{formData.email}</span>
+                      Enter the code we sent to{" "}
+                      <span className="font-medium text-foreground">{formData.email}</span>
                     </p>
                     <InputOTP
                       maxLength={6}
@@ -611,11 +612,17 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
             </FieldGroup>
           </div>
 
-          <div className="bg-accent/10 border border-accent/20 rounded-lg p-4">
-            <p className="text-sm text-muted-foreground">
-              <strong>Demo Mode:</strong> This is a demo checkout. No actual payment will be processed.
-              Click the button below to simulate a completed order.
-            </p>
+          <div className="space-y-3">
+            <h2 className="text-lg font-semibold">Payment Method</h2>
+            <div className="flex items-center justify-between rounded-lg border border-border bg-card p-4 text-sm">
+              <div>
+                <p className="font-medium">Visa ending in 4242</p>
+                <p className="text-xs text-muted-foreground">
+                  Saved demo card · Expires 12/28 (No real payment will be processed)
+                </p>
+              </div>
+              <span className="text-xs font-medium text-emerald-600">Selected</span>
+            </div>
           </div>
 
           <Button type="submit" size="lg" className="w-full" disabled={isLoading}>
@@ -625,9 +632,10 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
                 Processing...
               </>
             ) : (
-              `${isLoggedIn ? "Complete Order" : "Continue as Guest"} — ${formatGBP(total)}`
+              `${isLoggedIn ? "Place Order" : "Continue as Guest"} — ${formatGBP(total)}`
             )}
           </Button>
+
           {!isLoggedIn && (
             <Button asChild type="button" variant="outline" size="lg" className="w-full">
               <a href="/auth/login?returnTo=/checkout" onClick={redirectToSignIn}>

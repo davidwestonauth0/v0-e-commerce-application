@@ -349,6 +349,9 @@ export function CheckoutForm({ user, isPoppyAgent = false }: CheckoutFormProps) 
     )
   }
 
+  const recipientName =
+    [formData.first_name, formData.last_name].filter(Boolean).join(" ") || formData.email
+
   const formattedAddress = [
     formData.address_line1,
     formData.address_line2,
@@ -360,12 +363,153 @@ export function CheckoutForm({ user, isPoppyAgent = false }: CheckoutFormProps) 
     .filter(Boolean)
     .join(", ")
 
+  // Signed-in Poppy agent view: exact 1:1 DOM contract matching auth0-poppy-sample
+  // so Poppy Playground's review_checkout reads items, addressId, paymentMethodId,
+  // and the single `button.place-order` inside `form#place-order[method="post"]`.
+  if (isPoppyAgent && isLoggedIn) {
+    return (
+      <div className="container mx-auto px-4 py-8">
+        <h1 className="text-3xl font-semibold mb-8">Checkout</h1>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12 items-start">
+          <section aria-labelledby="review-heading" className="bg-card border border-border rounded-lg p-6">
+            <h2 id="review-heading" className="text-lg font-semibold mb-4">
+              Review your items
+            </h2>
+            <ul className="cart-lines space-y-4">
+              {items.map((item) => (
+                <li
+                  key={`${item.product_id}-${item.size}-${item.color}`}
+                  className="flex gap-3 items-center"
+                >
+                  <div className="relative w-16 h-20 bg-muted rounded overflow-hidden flex-shrink-0">
+                    <Image
+                      src={item.product_image || "/placeholder.svg"}
+                      alt={item.product_name}
+                      fill
+                      className="object-cover"
+                    />
+                    <span className="absolute -top-1 -right-1 w-5 h-5 bg-foreground text-background text-xs rounded-full flex items-center justify-center">
+                      {item.quantity}
+                    </span>
+                  </div>
+                  <div className="flex-1">
+                    <p className="font-medium text-sm">{item.product_name}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {item.size && `${item.size}`}
+                      {item.size && item.color && " / "}
+                      {item.color && `${item.color}`}
+                      {` · Qty ${item.quantity}`}
+                    </p>
+                  </div>
+                  <span className="text-sm font-medium">
+                    {formatGBP(item.unit_price * item.quantity)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          <aside className="bg-card border border-border rounded-lg p-6 sticky top-24">
+            <form
+              id="place-order"
+              method="post"
+              onSubmit={handleSubmit}
+              className="place-order-form space-y-6"
+            >
+              <fieldset className="pay-options address-options space-y-3">
+                <legend className="text-base font-semibold">Shipping address</legend>
+                <label className="flex items-center justify-between gap-3 rounded-lg border border-accent bg-background p-4 text-sm cursor-pointer">
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="radio"
+                      name="addressId"
+                      value="default"
+                      defaultChecked
+                      className="h-4 w-4 accent-foreground"
+                    />
+                    <div>
+                      <p className="font-medium">{recipientName}</p>
+                      <p className="text-xs text-muted-foreground">{formattedAddress}</p>
+                    </div>
+                  </div>
+                  <span className="text-xs font-medium text-emerald-600">Selected</span>
+                </label>
+              </fieldset>
+
+              <fieldset className="pay-options space-y-3">
+                <legend className="text-base font-semibold">Payment method</legend>
+                <label className="flex items-center justify-between gap-3 rounded-lg border border-accent bg-background p-4 text-sm cursor-pointer">
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="radio"
+                      name="paymentMethodId"
+                      value="visa_4242"
+                      defaultChecked
+                      className="h-4 w-4 accent-foreground"
+                    />
+                    <div>
+                      <p className="font-medium">Visa ending in 4242</p>
+                      <p className="text-xs text-muted-foreground">
+                        Expires 12/28 · Default payment method
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-xs font-medium text-emerald-600">Selected</span>
+                </label>
+              </fieldset>
+
+              <Separator />
+
+              <div className="space-y-2 text-sm">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Subtotal</span>
+                  <span>{formatGBP(subtotal)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Shipping</span>
+                  <span>{shipping === 0 ? "FREE" : formatGBP(shipping)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">VAT (20%)</span>
+                  <span>{formatGBP(vat)}</span>
+                </div>
+                <Separator className="my-2" />
+                <div className="flex justify-between font-semibold text-lg">
+                  <span>Total</span>
+                  <span>{formatGBP(total)}</span>
+                </div>
+              </div>
+
+              <Button
+                type="submit"
+                size="lg"
+                className="w-full place-order"
+                disabled={isLoading}
+              >
+                {isLoading ? (
+                  <>
+                    <Spinner className="mr-2" />
+                    Placing order…
+                  </>
+                ) : (
+                  `Place order · ${formatGBP(total)}`
+                )}
+              </Button>
+            </form>
+          </aside>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="container mx-auto px-4 py-8">
       <h1 className="text-3xl font-semibold mb-8">Checkout</h1>
 
       <form
         id="place-order"
+        method="post"
         onSubmit={handleSubmit}
         className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12"
       >
@@ -570,10 +714,7 @@ export function CheckoutForm({ user, isPoppyAgent = false }: CheckoutFormProps) 
                     className="h-4 w-4 accent-foreground"
                   />
                   <div>
-                    <p className="font-medium">
-                      {[formData.first_name, formData.last_name].filter(Boolean).join(" ") ||
-                        formData.email}
-                    </p>
+                    <p className="font-medium">{recipientName}</p>
                     <p className="text-xs text-muted-foreground">{formattedAddress}</p>
                   </div>
                 </div>
@@ -796,7 +937,7 @@ export function CheckoutForm({ user, isPoppyAgent = false }: CheckoutFormProps) 
             <Button
               type="submit"
               size="lg"
-              className="w-full mt-6"
+              className="w-full mt-6 place-order"
               disabled={isLoading}
             >
               {isLoading ? (

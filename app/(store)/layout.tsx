@@ -4,6 +4,7 @@ import { userHasImpersonationRole } from "@/lib/admin/impersonation"
 import { Header } from "@/components/store/header"
 import { Footer } from "@/components/store/footer"
 import { CartProvider } from "@/lib/cart-context"
+import type { CartItem } from "@/lib/types"
 import { AgentDialog } from "@/components/agent/AgentDialog"
 import { SessionRefresher } from "@/components/store/session-refresher"
 import { AnonymousSessionCleanup } from "@/components/store/anonymous-session-cleanup"
@@ -14,6 +15,16 @@ import { ConnectionConfigDebug } from "@/components/store/connection-config-debu
 import { PoppyContextDebug } from "@/components/store/poppy-context-debug"
 import { ImpersonationBanner } from "@/components/admin/impersonation-banner"
 import { LOCALE_COOKIE, isSupportedLocale, resolveLocaleFromAcceptLanguage } from "@/lib/i18n"
+
+function parseCartCookie(raw: string | undefined): CartItem[] {
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(decodeURIComponent(raw))
+    return Array.isArray(parsed) ? (parsed as CartItem[]) : []
+  } catch {
+    return []
+  }
+}
 
 export default async function StoreLayout({
   children,
@@ -32,13 +43,15 @@ export default async function StoreLayout({
     ? (user?.act as { sub?: string; email?: string } | undefined)
     : undefined
 
-  const cookieLocale = (await cookies()).get(LOCALE_COOKIE)?.value
+  const cookieStore = await cookies()
+  const cookieLocale = cookieStore.get(LOCALE_COOKIE)?.value
   const initialLocale = isSupportedLocale(cookieLocale)
     ? cookieLocale
     : resolveLocaleFromAcceptLanguage((await headers()).get("accept-language"))
+  const initialCartItems = parseCartCookie(cookieStore.get("maison_cart")?.value)
 
   return (
-    <CartProvider>
+    <CartProvider initialItems={initialCartItems}>
       <SessionRefresher />
       <AnonymousSessionCleanup isAuthenticated={Boolean(user)} />
       <GuestSessionDebug isAuthenticated={Boolean(user)} />

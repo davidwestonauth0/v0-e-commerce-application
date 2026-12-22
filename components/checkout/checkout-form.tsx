@@ -353,7 +353,7 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
       <h1 className="text-3xl font-semibold mb-8">Checkout</h1>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12">
-        <form onSubmit={handleSubmit} className="space-y-8">
+        <form id="checkout-form" onSubmit={handleSubmit} className="space-y-8">
           {!isLoggedIn && (
             <div className="bg-accent/10 border border-accent/20 rounded-lg p-4 text-sm">
               <p className="font-medium mb-1">New here?</p>
@@ -634,17 +634,6 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
             </div>
           </div>
 
-          <Button type="submit" size="lg" className="w-full" disabled={isLoading}>
-            {isLoading ? (
-              <>
-                <Spinner className="mr-2" />
-                Processing...
-              </>
-            ) : (
-              `${isLoggedIn ? "Place Order" : "Continue as Guest"} — ${formatGBP(total)}`
-            )}
-          </Button>
-
           {!isLoggedIn && (
             <Button asChild type="button" variant="outline" size="lg" className="w-full">
               <a href="/auth/login?returnTo=/checkout" onClick={redirectToSignIn}>
@@ -755,6 +744,25 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
               <span>Total</span>
               <span>{formatGBP(total)}</span>
             </div>
+
+            <Button
+              type="submit"
+              form="checkout-form"
+              size="lg"
+              className="w-full mt-6"
+              disabled={isLoading}
+            >
+              {isLoading ? (
+                <>
+                  <Spinner className="mr-2" />
+                  Processing...
+                </>
+              ) : isLoggedIn ? (
+                "Place Order"
+              ) : (
+                `Continue as Guest — ${formatGBP(total)}`
+              )}
+            </Button>
           </div>
         </div>
       </div>

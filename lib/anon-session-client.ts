@@ -87,6 +87,8 @@ export function syncAnonymousSession(metadata?: Record<string, string>): void {
 
 export async function endAnonymousSession(): Promise<void> {
   if (typeof window === "undefined") return
+  if (window.location.pathname.startsWith("/checkout")) return
+  if (!window.localStorage.getItem(ANON_SESSION_METADATA_STORAGE_KEY)) return
   try {
     await fetch("/auth/anonymous-session/logout", { method: "POST" })
     window.localStorage.removeItem(ANON_SESSION_METADATA_STORAGE_KEY)

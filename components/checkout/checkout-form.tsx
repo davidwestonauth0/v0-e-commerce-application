@@ -307,7 +307,11 @@ export function CheckoutForm({ user, isPoppyAgent = false }: CheckoutFormProps) 
 
       if (result.ok) {
         clearCart()
-        router.push(`/order-confirmation?order=${result.order_number}`)
+        router.push(
+          isPoppyAgent
+            ? `/account/orders/${encodeURIComponent(result.order_number)}`
+            : `/order-confirmation?order=${result.order_number}`
+        )
         return
       }
       if ("needsStepUp" in result) {
@@ -419,43 +423,37 @@ export function CheckoutForm({ user, isPoppyAgent = false }: CheckoutFormProps) 
             >
               <fieldset className="pay-options address-options space-y-3">
                 <legend className="text-base font-semibold">Shipping address</legend>
-                <label className="flex items-center justify-between gap-3 rounded-lg border border-accent bg-background p-4 text-sm cursor-pointer">
-                  <div className="flex items-center gap-3">
-                    <input
-                      type="radio"
-                      name="addressId"
-                      value="default"
-                      defaultChecked
-                      className="h-4 w-4 accent-foreground"
-                    />
-                    <div>
-                      <p className="font-medium">{recipientName}</p>
-                      <p className="text-xs text-muted-foreground">{formattedAddress}</p>
-                    </div>
+                <label className="flex items-center gap-3 rounded-lg border border-accent bg-background p-4 text-sm cursor-pointer">
+                  <input
+                    type="radio"
+                    name="addressId"
+                    value="default"
+                    defaultChecked
+                    className="h-4 w-4 accent-foreground"
+                  />
+                  <div>
+                    <p className="font-medium">{recipientName}</p>
+                    <p className="text-xs text-muted-foreground">{formattedAddress}</p>
                   </div>
-                  <span className="text-xs font-medium text-emerald-600">Selected</span>
                 </label>
               </fieldset>
 
               <fieldset className="pay-options space-y-3">
                 <legend className="text-base font-semibold">Payment method</legend>
-                <label className="flex items-center justify-between gap-3 rounded-lg border border-accent bg-background p-4 text-sm cursor-pointer">
-                  <div className="flex items-center gap-3">
-                    <input
-                      type="radio"
-                      name="paymentMethodId"
-                      value="visa_4242"
-                      defaultChecked
-                      className="h-4 w-4 accent-foreground"
-                    />
-                    <div>
-                      <p className="font-medium">Visa ending in 4242</p>
-                      <p className="text-xs text-muted-foreground">
-                        Expires 12/28 · Default payment method
-                      </p>
-                    </div>
+                <label className="flex items-center gap-3 rounded-lg border border-accent bg-background p-4 text-sm cursor-pointer">
+                  <input
+                    type="radio"
+                    name="paymentMethodId"
+                    value="visa_4242"
+                    defaultChecked
+                    className="h-4 w-4 accent-foreground"
+                  />
+                  <div>
+                    <p className="font-medium">Visa ending in 4242</p>
+                    <p className="text-xs text-muted-foreground">
+                      Expires 12/28 · Default payment method
+                    </p>
                   </div>
-                  <span className="text-xs font-medium text-emerald-600">Selected</span>
                 </label>
               </fieldset>
 

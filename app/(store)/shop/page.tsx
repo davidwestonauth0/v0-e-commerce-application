@@ -6,26 +6,37 @@ import type { Product } from "@/lib/types"
 import { Skeleton } from "@/components/ui/skeleton"
 
 interface ShopPageProps {
-  searchParams: Promise<{ category?: string; search?: string }>
+  searchParams: Promise<{ category?: string; search?: string; q?: string }>
+}
+
+function getSearchTerms(raw?: string): string[] {
+  if (!raw) return []
+  return raw
+    .trim()
+    .replace(/[(),.%*]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean)
 }
 
 async function getProducts(category?: string, search?: string): Promise<Product[]> {
   const supabase = await createClient()
-  
+
   let query = supabase
     .from("products")
     .select("*")
     .eq("is_active", true)
     .order("created_at", { ascending: false })
-  
+
   if (category && category !== "new") {
     query = query.eq("category", category)
   }
-  
-  if (search) {
-    query = query.or(`name.ilike.%${search}%,description.ilike.%${search}%`)
+
+  for (const term of getSearchTerms(search)) {
+    query = query.or(
+      `name.ilike.%${term}%,description.ilike.%${term}%,category.ilike.%${term}%`
+    )
   }
-  
+
   const { data } = await query
   return data || []
 }
@@ -47,7 +58,7 @@ function ProductGridSkeleton() {
 
 async function ProductGrid({ category, search }: { category?: string; search?: string }) {
   const products = await getProducts(category, search)
-  
+
   if (products.length === 0) {
     return (
       <div className="text-center py-20">
@@ -58,7 +69,7 @@ async function ProductGrid({ category, search }: { category?: string; search?: s
       </div>
     )
   }
-  
+
   return (
     <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
       {products.map((product) => (
@@ -71,8 +82,8 @@ async function ProductGrid({ category, search }: { category?: string; search?: s
 export default async function ShopPage({ searchParams }: ShopPageProps) {
   const params = await searchParams
   const category = params.category
-  const search = params.search
-  
+  const search = (params.search ?? params.q)?.trim() || undefined
+
   const categoryNames: Record<string, string> = {
     tops: "Tops",
     bottoms: "Bottoms",
@@ -81,7 +92,7 @@ export default async function ShopPage({ searchParams }: ShopPageProps) {
     accessories: "Accessories",
     new: "New Arrivals",
   }
-  
+
   const title = search
     ? `Search: "${search}"`
     : category

@@ -44,8 +44,9 @@ export function Header({ user, initialLocale, isImpersonationAdmin }: HeaderProp
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault()
-    if (searchQuery.trim()) {
-      router.push(`/shop?search=${encodeURIComponent(searchQuery)}`)
+    const trimmed = searchQuery.trim()
+    if (trimmed) {
+      router.push(`/shop?search=${encodeURIComponent(trimmed)}`)
       setSearchOpen(false)
       setSearchQuery("")
     }
@@ -121,17 +122,30 @@ export function Header({ user, initialLocale, isImpersonationAdmin }: HeaderProp
 
             {/* Search */}
             {searchOpen ? (
-              <form onSubmit={handleSearch} className="flex items-center gap-2">
+              <form onSubmit={handleSearch} role="search" className="flex items-center gap-1">
                 <Input
                   type="search"
-                  placeholder="Search..."
+                  name="search"
+                  aria-label="Search products"
+                  placeholder="Search products..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="w-40 sm:w-64"
                   autoFocus
                 />
-                <Button type="button" variant="ghost" size="icon" onClick={() => setSearchOpen(false)}>
+                <Button type="submit" variant="ghost" size="icon" aria-label="Submit search">
+                  <Search className="h-4 w-4" />
+                  <span className="sr-only">Submit search</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Close search"
+                  onClick={() => setSearchOpen(false)}
+                >
                   <X className="h-5 w-5" />
+                  <span className="sr-only">Close search</span>
                 </Button>
               </form>
             ) : (

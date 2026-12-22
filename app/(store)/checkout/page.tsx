@@ -24,5 +24,5 @@ export default async function CheckoutPage({ searchParams }: CheckoutPageProps) 
     }
   }
 
-  return <CheckoutForm user={user ?? null} />
+  return <CheckoutForm user={user ?? null} isPoppyAgent={isPoppyAgent} />
 }

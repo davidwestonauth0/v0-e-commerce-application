@@ -32,9 +32,10 @@ import { withAnonTransferToken } from "@/lib/anon-session-client"
 
 interface CheckoutFormProps {
   user: User | null
+  isPoppyAgent?: boolean
 }
 
-export function CheckoutForm({ user }: CheckoutFormProps) {
+export function CheckoutForm({ user, isPoppyAgent = false }: CheckoutFormProps) {
   const router = useRouter()
   const { items, isLoaded, subtotal, clearCart } = useCart()
   const [isLoading, setIsLoading] = useState(false)
@@ -625,18 +626,27 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
             </FieldGroup>
           </div>
 
-          <div className="space-y-3">
-            <h2 className="text-lg font-semibold">Payment Method</h2>
-            <div className="flex items-center justify-between rounded-lg border border-border bg-card p-4 text-sm">
-              <div>
-                <p className="font-medium">Visa ending in 4242</p>
-                <p className="text-xs text-muted-foreground">
-                  Saved demo card · Expires 12/28 (No real payment will be processed)
-                </p>
+          <fieldset className="space-y-3">
+            <legend className="text-lg font-semibold">Payment Method</legend>
+            <label className="flex items-center justify-between gap-3 rounded-lg border border-accent bg-card p-4 text-sm cursor-pointer">
+              <div className="flex items-center gap-3">
+                <input
+                  type="radio"
+                  name="payment_method"
+                  value="visa_4242"
+                  defaultChecked
+                  className="h-4 w-4 accent-foreground"
+                />
+                <div>
+                  <p className="font-medium">Visa ending in 4242</p>
+                  <p className="text-xs text-muted-foreground">
+                    Expires 12/28 · Default payment method
+                  </p>
+                </div>
               </div>
               <span className="text-xs font-medium text-emerald-600">Selected</span>
-            </div>
-          </div>
+            </label>
+          </fieldset>
 
           {!isLoggedIn && (
             <Button asChild type="button" variant="outline" size="lg" className="w-full">
@@ -646,7 +656,7 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
             </Button>
           )}
 
-          {isLoggedIn && (
+          {isLoggedIn && !isPoppyAgent && (
             <>
               <div className="relative my-2">
                 <Separator />

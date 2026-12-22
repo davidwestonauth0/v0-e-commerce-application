@@ -55,6 +55,9 @@ function setStoredAnonymousSessionMetadata(metadata: Record<string, string>): vo
 // compatible auth0_anon cookie. The server handles the create-vs-update
 // distinction and the full merge with whatever's in the cookie.
 export function syncMergedMetadata(patch: Record<string, string>): void {
+  if (typeof window !== "undefined" && window.location.pathname.startsWith("/checkout")) {
+    return
+  }
   void (async () => {
     const existing = getStoredAnonymousSessionMetadata() ?? {}
     const merged = { ...existing, ...patch }

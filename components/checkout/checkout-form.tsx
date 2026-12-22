@@ -352,8 +352,12 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
     <div className="container mx-auto px-4 py-8">
       <h1 className="text-3xl font-semibold mb-8">Checkout</h1>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12">
-        <form id="checkout-form" onSubmit={handleSubmit} className="space-y-8">
+      <form
+        id="checkout-form"
+        onSubmit={handleSubmit}
+        className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12"
+      >
+        <div className="space-y-8">
           {!isLoggedIn && (
             <div className="bg-accent/10 border border-accent/20 rounded-lg p-4 text-sm">
               <p className="font-medium mb-1">New here?</p>
@@ -683,7 +687,7 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
               />
             </>
           )}
-        </form>
+        </div>
 
         <div>
           <div className="bg-card border border-border rounded-lg p-6 sticky top-24">
@@ -747,7 +751,6 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
 
             <Button
               type="submit"
-              form="checkout-form"
               size="lg"
               className="w-full mt-6"
               disabled={isLoading}
@@ -765,7 +768,7 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
             </Button>
           </div>
         </div>
-      </div>
+      </form>
     </div>
   )
 }

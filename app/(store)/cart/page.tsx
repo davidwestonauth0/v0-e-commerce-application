@@ -6,15 +6,25 @@ import { Trash2, Minus, Plus, ArrowRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useCart } from "@/lib/cart-context"
 import { Separator } from "@/components/ui/separator"
+import { Spinner } from "@/components/ui/spinner"
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyContent } from "@/components/ui/empty"
 import { formatGBP } from "@/lib/format"
 
 export default function CartPage() {
-  const { items, removeItem, updateQuantity, subtotal } = useCart()
+  const { items, isLoaded, removeItem, updateQuantity, subtotal } = useCart()
 
   const vat = subtotal * 0.2
   const shipping = subtotal >= 100 ? 0 : 4.99
   const total = subtotal + vat + shipping
+
+  if (!isLoaded) {
+    return (
+      <div className="container mx-auto px-4 py-16 flex items-center justify-center gap-2 text-muted-foreground">
+        <Spinner />
+        <span>Loading cart…</span>
+      </div>
+    )
+  }
 
   if (items.length === 0) {
     return (
@@ -39,7 +49,7 @@ export default function CartPage() {
   return (
     <div className="container mx-auto px-4 py-8">
       <h1 className="text-3xl font-semibold mb-8">Shopping Cart</h1>
-      
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         {/* Cart Items */}
         <div className="lg:col-span-2 space-y-4">
@@ -56,7 +66,7 @@ export default function CartPage() {
                   className="object-cover"
                 />
               </div>
-              
+
               <div className="flex-1 flex flex-col justify-between">
                 <div>
                   <h3 className="font-medium">{item.product_name}</h3>
@@ -66,7 +76,7 @@ export default function CartPage() {
                     {item.color && `Color: ${item.color}`}
                   </p>
                 </div>
-                
+
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Button
@@ -91,13 +101,13 @@ export default function CartPage() {
                       <Plus className="h-3 w-3" />
                     </Button>
                   </div>
-                  
+
                   <span className="font-medium">
                     {formatGBP(item.unit_price * item.quantity)}
                   </span>
                 </div>
               </div>
-              
+
               <Button
                 variant="ghost"
                 size="icon"
@@ -114,7 +124,7 @@ export default function CartPage() {
         <div className="lg:col-span-1">
           <div className="bg-card border border-border rounded-lg p-6 sticky top-24">
             <h2 className="text-lg font-semibold mb-4">Order Summary</h2>
-            
+
             <div className="space-y-3 text-sm">
               <div className="flex justify-between">
                 <span className="text-muted-foreground">Subtotal</span>
@@ -141,14 +151,14 @@ export default function CartPage() {
               <span>Total</span>
               <span>{formatGBP(total)}</span>
             </div>
-            
+
             <Button asChild className="w-full gap-2">
               <Link href="/checkout">
                 Checkout
                 <ArrowRight className="h-4 w-4" />
               </Link>
             </Button>
-            
+
             <p className="text-xs text-muted-foreground text-center mt-4">
               Secure checkout powered by Stripe
             </p>

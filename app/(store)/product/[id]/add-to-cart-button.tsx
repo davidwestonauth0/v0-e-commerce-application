@@ -2,12 +2,12 @@
 
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useCart } from "@/lib/cart-context"
 import type { Product } from "@/lib/types"
 import { toast } from "sonner"
 import { Minus, Plus, ShoppingBag } from "lucide-react"
 import { FieldGroup, Field, FieldLabel } from "@/components/ui/field"
+import { cn } from "@/lib/utils"
 
 interface AddToCartButtonProps {
   product: Product
@@ -15,8 +15,12 @@ interface AddToCartButtonProps {
 
 export function AddToCartButton({ product }: AddToCartButtonProps) {
   const { addItem } = useCart()
-  const [selectedSize, setSelectedSize] = useState<string>("")
-  const [selectedColor, setSelectedColor] = useState<string>("")
+  const [selectedSize, setSelectedSize] = useState<string>(
+    product.sizes.length === 1 ? product.sizes[0] : "",
+  )
+  const [selectedColor, setSelectedColor] = useState<string>(
+    product.colors.length === 1 ? product.colors[0] : "",
+  )
   const [quantity, setQuantity] = useState(1)
 
   const handleAddToCart = () => {
@@ -48,41 +52,65 @@ export function AddToCartButton({ product }: AddToCartButtonProps) {
   return (
     <div className="space-y-4">
       <FieldGroup className="gap-4">
-        {/* Size Selection */}
+        {/* Size Selection — always visible in DOM */}
         {product.sizes.length > 0 && (
           <Field>
-            <FieldLabel>Size</FieldLabel>
-            <Select value={selectedSize} onValueChange={setSelectedSize}>
-              <SelectTrigger className="w-full">
-                <SelectValue placeholder="Select size" />
-              </SelectTrigger>
-              <SelectContent>
-                {product.sizes.map((size) => (
-                  <SelectItem key={size} value={size}>
+            <FieldLabel>
+              Size{selectedSize ? `: ${selectedSize}` : ""}
+            </FieldLabel>
+            <div role="radiogroup" aria-label="Size" className="flex flex-wrap gap-2">
+              {product.sizes.map((size) => {
+                const isSelected = selectedSize === size
+                return (
+                  <button
+                    key={size}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    onClick={() => setSelectedSize(size)}
+                    className={cn(
+                      "min-w-11 px-3 py-2 rounded-md border text-sm font-medium transition-colors",
+                      isSelected
+                        ? "border-foreground bg-foreground text-background"
+                        : "border-border bg-background text-foreground hover:bg-muted",
+                    )}
+                  >
                     {size}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+                  </button>
+                )
+              })}
+            </div>
           </Field>
         )}
 
-        {/* Color Selection */}
+        {/* Color Selection — always visible in DOM */}
         {product.colors.length > 0 && (
           <Field>
-            <FieldLabel>Color</FieldLabel>
-            <Select value={selectedColor} onValueChange={setSelectedColor}>
-              <SelectTrigger className="w-full">
-                <SelectValue placeholder="Select color" />
-              </SelectTrigger>
-              <SelectContent>
-                {product.colors.map((color) => (
-                  <SelectItem key={color} value={color}>
+            <FieldLabel>
+              Color{selectedColor ? `: ${selectedColor}` : ""}
+            </FieldLabel>
+            <div role="radiogroup" aria-label="Color" className="flex flex-wrap gap-2">
+              {product.colors.map((color) => {
+                const isSelected = selectedColor === color
+                return (
+                  <button
+                    key={color}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    onClick={() => setSelectedColor(color)}
+                    className={cn(
+                      "px-3 py-2 rounded-md border text-sm font-medium transition-colors",
+                      isSelected
+                        ? "border-foreground bg-foreground text-background"
+                        : "border-border bg-background text-foreground hover:bg-muted",
+                    )}
+                  >
                     {color}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+                  </button>
+                )
+              })}
+            </div>
           </Field>
         )}
       </FieldGroup>
@@ -92,6 +120,7 @@ export function AddToCartButton({ product }: AddToCartButtonProps) {
         <FieldLabel>Quantity</FieldLabel>
         <div className="flex items-center gap-2">
           <Button
+            type="button"
             variant="outline"
             size="icon"
             onClick={() => setQuantity(Math.max(1, quantity - 1))}
@@ -101,6 +130,7 @@ export function AddToCartButton({ product }: AddToCartButtonProps) {
           </Button>
           <span className="w-12 text-center font-medium">{quantity}</span>
           <Button
+            type="button"
             variant="outline"
             size="icon"
             onClick={() => setQuantity(Math.min(product.stock_quantity, quantity + 1))}
@@ -113,6 +143,7 @@ export function AddToCartButton({ product }: AddToCartButtonProps) {
 
       {/* Add to Cart Button */}
       <Button
+        type="button"
         size="lg"
         className="w-full gap-2"
         onClick={handleAddToCart}

@@ -36,7 +36,7 @@ interface CheckoutFormProps {
 
 export function CheckoutForm({ user }: CheckoutFormProps) {
   const router = useRouter()
-  const { items, subtotal, clearCart } = useCart()
+  const { items, isLoaded, subtotal, clearCart } = useCart()
   const [isLoading, setIsLoading] = useState(false)
   const isLoggedIn = Boolean(user)
   const hasStartedPasskeyLoginRef = useRef(false)
@@ -326,6 +326,15 @@ export function CheckoutForm({ user }: CheckoutFormProps) {
     } finally {
       setIsLoading(false)
     }
+  }
+
+  if (!isLoaded) {
+    return (
+      <div className="container mx-auto px-4 py-16 flex items-center justify-center gap-2 text-muted-foreground">
+        <Spinner />
+        <span>Loading checkout…</span>
+      </div>
+    )
   }
 
   if (items.length === 0) {

@@ -349,12 +349,23 @@ export function CheckoutForm({ user, isPoppyAgent = false }: CheckoutFormProps) 
     )
   }
 
+  const formattedAddress = [
+    formData.address_line1,
+    formData.address_line2,
+    formData.city,
+    formData.state,
+    formData.postal_code,
+    "United Kingdom",
+  ]
+    .filter(Boolean)
+    .join(", ")
+
   return (
     <div className="container mx-auto px-4 py-8">
       <h1 className="text-3xl font-semibold mb-8">Checkout</h1>
 
       <form
-        id="checkout-form"
+        id="place-order"
         onSubmit={handleSubmit}
         className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12"
       >
@@ -543,10 +554,33 @@ export function CheckoutForm({ user, isPoppyAgent = false }: CheckoutFormProps) 
             )}
           </div>
 
-          <div className="space-y-4">
-            <h2 className="text-lg font-semibold">
+          <fieldset className="space-y-4">
+            <legend className="text-lg font-semibold">
               {isCollecting ? "Billing Address" : "Shipping Address"}
-            </h2>
+            </legend>
+
+            {formData.address_line1 && (
+              <label className="flex items-center justify-between gap-3 rounded-lg border border-accent bg-card p-4 text-sm cursor-pointer">
+                <div className="flex items-center gap-3">
+                  <input
+                    type="radio"
+                    name="addressId"
+                    value="default"
+                    defaultChecked
+                    className="h-4 w-4 accent-foreground"
+                  />
+                  <div>
+                    <p className="font-medium">
+                      {[formData.first_name, formData.last_name].filter(Boolean).join(" ") ||
+                        formData.email}
+                    </p>
+                    <p className="text-xs text-muted-foreground">{formattedAddress}</p>
+                  </div>
+                </div>
+                <span className="text-xs font-medium text-emerald-600">Selected</span>
+              </label>
+            )}
+
             <FieldGroup className="grid grid-cols-2 gap-4">
               <Field>
                 <FieldLabel>First Name</FieldLabel>
@@ -624,7 +658,7 @@ export function CheckoutForm({ user, isPoppyAgent = false }: CheckoutFormProps) 
                 <Input value="United Kingdom" disabled readOnly />
               </Field>
             </FieldGroup>
-          </div>
+          </fieldset>
 
           <fieldset className="space-y-3">
             <legend className="text-lg font-semibold">Payment Method</legend>
@@ -632,7 +666,7 @@ export function CheckoutForm({ user, isPoppyAgent = false }: CheckoutFormProps) 
               <div className="flex items-center gap-3">
                 <input
                   type="radio"
-                  name="payment_method"
+                  name="paymentMethodId"
                   value="visa_4242"
                   defaultChecked
                   className="h-4 w-4 accent-foreground"
@@ -701,11 +735,11 @@ export function CheckoutForm({ user, isPoppyAgent = false }: CheckoutFormProps) 
 
         <div>
           <div className="bg-card border border-border rounded-lg p-6 sticky top-24">
-            <h2 className="text-lg font-semibold mb-4">Order Summary</h2>
+            <h2 className="text-lg font-semibold mb-4">Review your items</h2>
 
-            <div className="space-y-4 mb-6">
+            <ul className="space-y-4 mb-6">
               {items.map((item) => (
-                <div
+                <li
                   key={`${item.product_id}-${item.size}-${item.color}`}
                   className="flex gap-3"
                 >
@@ -731,9 +765,9 @@ export function CheckoutForm({ user, isPoppyAgent = false }: CheckoutFormProps) 
                   <span className="text-sm font-medium">
                     {formatGBP(item.unit_price * item.quantity)}
                   </span>
-                </div>
+                </li>
               ))}
-            </div>
+            </ul>
 
             <Separator className="my-4" />
 
@@ -771,7 +805,7 @@ export function CheckoutForm({ user, isPoppyAgent = false }: CheckoutFormProps) 
                   Processing...
                 </>
               ) : isLoggedIn ? (
-                "Place Order"
+                `Place order · ${formatGBP(total)}`
               ) : (
                 `Continue as Guest — ${formatGBP(total)}`
               )}
